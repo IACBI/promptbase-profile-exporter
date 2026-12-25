@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+## 0.15.3 - 2026-12-25
+
 ### Changed
 
 - Docs: the README says that Python 3.10, past its end of life since October 2026, still
