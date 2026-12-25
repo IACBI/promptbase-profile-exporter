@@ -30,7 +30,7 @@ checklist; skipping a step leaves the CLI, web UI, Action, and docs out of sync.
 - Use it in `run_export`; a selection option reaches the preview too, through
   `_fetch_selection`, which `run_export` and `run_preview` share.
 - Add the matching form control in `render_form` and escape any echoed value
-  with `_h(...)`.
+  with `escape_html(...)`.
 
 ## 3. Mirror it in the Action — `action.yml`
 

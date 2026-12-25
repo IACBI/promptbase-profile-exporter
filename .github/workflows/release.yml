@@ -15,6 +15,7 @@ permissions: {}
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write  # attach the files to the release
       id-token: write  # request the Sigstore signing certificate

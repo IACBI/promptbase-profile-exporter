@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Changed
+
+- Docs: the README says that Python 3.10, past its end of life since October 2026, still
+  works until a future minor release, and that a catalog is checked before it is written.
+  The workflow examples in `docs/github-action.md` pin the current action releases.
+
 ## 0.15.2 - 2026-11-02
 
 ### Changed
