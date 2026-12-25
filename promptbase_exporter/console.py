@@ -33,13 +33,19 @@ _CONTROL_CHARACTERS = re.compile(
     r"\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"
 )
 
+# What the GitHub Actions runner reads as a workflow command: "::" at the start of a
+# line, leading spaces ignored, and the older "##[" anywhere in it.
+_WORKFLOW_COMMAND = re.compile(r"^::|##(?=\[)")
+
 
 def printable(text: object) -> str:
     """Remote text made safe to print on one line of a terminal or a CI log.
 
     Whitespace, newlines included, collapses to single spaces, so a listing title
-    cannot fake extra lines or a workflow command (a GitHub Actions log line that
-    starts with ``::``); the remaining control characters, such as the escape that
-    starts a terminal sequence, and the bidirectional controls are removed.
+    cannot fake extra lines; the remaining control characters, such as the escape that
+    starts a terminal sequence, and the bidirectional controls are removed. A space
+    breaks up what GitHub Actions would run as a workflow command: ``##[`` anywhere,
+    and ``::`` at the start of the text.
     """
-    return _CONTROL_CHARACTERS.sub("", " ".join(str(text).split()))
+    flat = _CONTROL_CHARACTERS.sub("", " ".join(str(text).split())).lstrip()
+    return _WORKFLOW_COMMAND.sub(lambda match: " ".join(match[0]), flat)
