@@ -57,14 +57,14 @@ GitHub Action for scheduled exports.
   offline, even across formats, and `pb-convert` rewrites a saved catalog in
   another format, matching a fresh export byte for byte. `pb-history` keeps
   snapshots of your counters in a SQLite file and reports what moved.
-- Checks every written file against the expected record count, and stops with
-  a clear error if PromptBase changes its public data model instead of
-  writing a misleading catalog.
+- Checks that every catalog reads back with the expected record count before
+  writing it, and stops with a clear error if PromptBase changes its public
+  data model instead of writing a misleading catalog.
 
 ### Requirements
 
-- Python 3.10 or newer. Python 3.10 reaches end of life on 31 October 2026, and the
-  first release after that date will need 3.11 or newer.
+- Python 3.10 or newer. Python 3.10 reached its end of life in October 2026; it
+  still works here, but a future minor release will need 3.11 or newer.
 - Network access to `firestore.googleapis.com`
 
 ### Installation
@@ -178,8 +178,8 @@ gözden geçirmek ya da okunaklı bir katalog olarak başka bir yerde yayımlama
 için kullanışlıdır.
 
 Gerçek bir profilde nasıl göründüğüne [proje sitesinden](https://iacbi.github.io/promptbase-profile-exporter/)
-bakabilirsiniz: site, herkese açık bir profilden her gün aranabilir bir katalog ve
-bir değişim sayfası üretir.
+bakabilirsiniz: site, herkese açık bir profilin aranabilir kataloğunu ve
+sayaçlarındaki değişimi gösteren sayfayı her gün yeniden oluşturur.
 
 PromptBase sitesinin herkese açık olarak sunduğu veriyi okur; giriş yapmanız,
 API anahtarı almanız ya da tarayıcı otomasyonu kurmanız gerekmez. Yalnızca
@@ -214,14 +214,15 @@ zamanlanmış dışa aktarımlar için bir GitHub Action.
   biçimde yeniden yazar ve sonuç taze bir dışa aktarımla bayt bayt aynıdır;
   `pb-history` sayaçlarınızın anlık görüntülerini bir SQLite dosyasında tutar ve
   nelerin değiştiğini raporlar.
-- Yazılan her dosyadaki kayıt sayısını doğrular. PromptBase herkese açık veri
-  yapısını değiştirirse yanıltıcı bir katalog yazmak yerine açık bir hatayla
-  durur.
+- Her kataloğu yazmadan önce kayıt sayısının beklenenle aynı olduğunu doğrular.
+  PromptBase herkese açık veri yapısını değiştirirse yanıltıcı bir katalog
+  yazmak yerine açık bir hatayla durur.
 
 ### Gereksinimler
 
-- Python 3.10 veya üzeri. Python 3.10'un desteği 31 Ekim 2026'da bitiyor; bu
-  tarihten sonraki ilk sürüm Python 3.11 veya üzerini isteyecek.
+- Python 3.10 veya üzeri. Python 3.10'un resmî desteği Ekim 2026'da sona erdi;
+  araç bu sürümde hâlâ çalışıyor, ancak ileride çıkacak bir minor sürüm Python
+  3.11 veya üzerini isteyecek.
 - `firestore.googleapis.com` adresine ağ erişimi
 
 ### Kurulum
@@ -295,7 +296,7 @@ Seçenekler çalıştırma sırasında komut satırından ya da `--config` ile b
 
 | Seçenek | Varsayılan | Amaç |
 | --- | --- | --- |
-| `--config` | yok | Seçenekleri bir `.json` ya da `.toml` (TOML için Python 3.11+ gerekir) dosyasından okur (bkz. `docs/cli.md`) |
+| `--config` | yok | Seçenekleri bir `.json` ya da `.toml` dosyasından okur (TOML için Python 3.11 veya üstü gerekir; bkz. `docs/cli.md`) |
 | `--layout` | `catalog` | `files`, her prompt için front matter'lı ayrı bir Markdown dosyası yazar |
 | `--mode` | `split` | `split` (all + text + image), `all`, `text` veya `image` |
 | `--format` | `txt` | `txt`, `markdown`, `json`, `ndjson`, `csv` veya `html` |

@@ -1,6 +1,6 @@
 name: PromptBase Profile Exporter
 description: Export public PromptBase profile prompt catalogs from GitHub Actions.
-author: PromptBase Profile Exporter contributors
+author: A.C.B
 
 branding:
   icon: download-cloud
@@ -127,7 +127,7 @@ inputs:
     required: false
     default: ""
   fail-on-diff:
-    description: Exit with code 2 when compare finds changes.
+    description: Exit with code 2 when compare or update-file finds changes.
     required: false
     default: "false"
   step-summary:

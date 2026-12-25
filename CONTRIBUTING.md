@@ -14,8 +14,8 @@ python -m pip install -e ".[dev]"
 
 The `dev` extra installs the tooling only (ruff, mypy, coverage, build,
 twine), at their newest versions. CI installs exact versions instead, every file
-checked against a hash: `requirements-dev.txt` (ruff, mypy, coverage) and
-`requirements-release.txt` (build, twine), so a new release of a tool, or a
+checked against a hash: `requirements-dev.txt` (ruff, mypy, coverage, packaging) and
+`requirements-release.txt` (build, twine, setuptools), so a new release of a tool, or a
 tampered download, cannot change a run. Dependabot proposes updates weekly. To
 change a version yourself, edit its line (one without "# via") and run
 `python scripts/lock_requirements.py`, which resolves the dependencies for every

@@ -7,7 +7,7 @@ change.
 ## What this is
 
 A dependency-free Python tool that exports a public PromptBase profile's prompts
-into TXT / Markdown / JSON / CSV catalogs. It ships three surfaces over one core:
+into TXT / Markdown / JSON / NDJSON / CSV / HTML catalogs. It ships three surfaces over one core:
 a CLI, a local web UI, and a composite GitHub Action.
 
 ## Hard constraints (do not break)
@@ -47,7 +47,7 @@ a CLI, a local web UI, and a composite GitHub Action.
   properties like `url`, `created_iso`, `is_text`/`is_image`/`is_free`).
 - `formatting.py` — filtering, sorting, the per-format writers (txt,
   markdown, json, ndjson, csv with optional `--csv-safe`, html), atomic writes,
-  `parse_txt_catalog` (the TXT layout, shared with the diff reader),
+  `scan_txt_catalog` (the TXT layout, shared with the diff reader),
   and `count_records_in_text`/`count_rendered_records` (validation of the rendered
   catalog *before* anything is written).
 - `pipeline.py` — `Selection` (filter → sort → limit), `split_modes`, and
@@ -58,7 +58,7 @@ a CLI, a local web UI, and a composite GitHub Action.
   rule shared with `convert.py`, and `--update-file` loads strictly.
 - `diff.py` — `python -m promptbase_exporter.diff` entry point for `pb-diff`, whose
   body is `cli.diff_main`.
-- `convert.py` — `pb-convert`: rewrite a saved JSON/CSV/HTML catalog in another
+- `convert.py` — `pb-convert`: rewrite a saved JSON/NDJSON/CSV/HTML catalog in another
   format offline. It must match a direct export byte for byte and never invent
   missing values (TXT/Markdown sources are refused).
 - `web.py` — stdlib `http.server` UI; mirrors CLI options as a form.

@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- Docs: the README says that Python 3.10, past its end of life since October 2026, still
+  works until a future minor release, and that a catalog is checked before it is written.
+  The workflow examples in `docs/github-action.md` pin the current action releases.
 - The web UI keeps everything you typed when a run fails: a mistyped price or date no longer
   resets the form. Number errors name the field by its label.
 - Web UI preview links open in a new tab, and the page title says what happened ("Error",

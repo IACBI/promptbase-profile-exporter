@@ -17,8 +17,9 @@ template.
 - Write `format_records_as_<name>(records) -> str` and dispatch it from
   `format_records()`.
 - Add a branch to `count_records_in_text()` that re-parses the rendered text and
-  returns the record count. This must count exactly what the writer produced —
-  `main()` compares it against the expected count and fails on mismatch. For
+  returns the record count. This must count exactly what the writer produced:
+  `validate_rendered()` (`cli.py`), `run_export()` (`web.py`), and
+  `convert_catalog()` compare it with the expected count and fail on a mismatch. For
   text-like formats, mirror the careful regex approach used for `txt`/`markdown`.
 - Add a branch to `infer_format_from_path()` so `--output-file foo.<ext>` infers
   the format (an alias goes there too, as `.jsonl` does for `ndjson`).
@@ -27,14 +28,17 @@ template.
 
 - If the new format should be usable with `--compare`/`--update-file`, add a
   branch to `load_catalog()` that parses the file back into normalized record
-  dicts (see `_parse_text_catalog` / `_parse_markdown_catalog` for structured
+  dicts (see `scan_txt_catalog` / `_parse_markdown_catalog` for structured
   text formats, and `load_ndjson_catalog_data` for a line-oriented one). JSON/CSV-like
   formats can reuse their stdlib parsers.
+- Add the extension to `CATALOG_SUFFIXES` (`diffing.py`) and, if the format keeps
+  every field, to `LOSSLESS_SUFFIXES` (`convert.py`).
 
 ## 3. Surface it everywhere
 
-- `web.py` reuses `EXPORT_FORMATS`, so the dropdown updates automatically — no
-  change needed unless the format needs special handling.
+- `web.py`: the dropdown follows `EXPORT_FORMATS`, but add the extension to
+  `DOWNLOAD_CONTENT_TYPES` and `_EXPORT_FILENAME_RE`, or `/download` answers 404
+  for the new files.
 - `action.yml` — mention the new value in the `format` input description.
 
 ## 4. Tests (required)
