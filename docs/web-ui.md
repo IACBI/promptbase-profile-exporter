@@ -12,7 +12,7 @@ each file it writes.
 
 It can also compare the export with a catalog you already have: enter the
 catalog's path in "Compare with existing catalog" (a JSON, CSV, TXT, Markdown,
-or HTML file inside the folder the server runs in, with a mode other than
+HTML, or NDJSON file inside the folder the server runs in, with a mode other than
 `split`), and the result page shows the same added / removed / changed report
 as `--compare`. Tick "Comparison catalog is a protected CSV" when that catalog
 was written with CSV formula protection; this is independent of whether the
@@ -41,6 +41,11 @@ Then open <http://127.0.0.1:8765/>. Stop the server with `Ctrl+C`.
 
 Files are written relative to the directory you start the server in; the
 "Output directory" field defaults to `exports`.
+
+The result page is the answer to the submitted form, with the form below it as you
+filled it in. That includes a run that failed: a mistyped price or date gives an error
+naming the field, and nothing else has to be entered again. Loading `/export` directly,
+for example from a restored tab, takes you back to the empty form.
 
 ## Previewing before you export
 
@@ -79,7 +84,10 @@ using it:
 - **Cross-site requests are rejected.** `POST /export` checks the `Host`
   header and the browser's `Origin`/`Sec-Fetch-Site` headers, so a web page
   you visit cannot submit exports in the background (CSRF), and a hostile
-  domain re-pointed at your machine is refused (DNS rebinding).
+  domain re-pointed at your machine is refused (DNS rebinding). An `Origin`
+  must be exactly the address the request was sent to, so a page on another
+  port of the same machine is refused too, and so is `Origin: null`, which
+  sandboxed frames send.
 - **Writes stay in the working directory.** The output directory must be
   inside the folder the server was started in; absolute paths and `..`
   traversal are rejected. Paths are checked before they touch the
@@ -103,9 +111,12 @@ using it:
   loaded into memory first.
 - **Hardened responses.** Pages are served with a strict Content Security
   Policy, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and
-  `Referrer-Policy: no-referrer`, error responses from the HTTP server itself
-  (an unsupported method, a malformed request) included. Paths on a page are
-  shown relative to the working directory, never where the server lives. Oversized or malformed form submissions are
+  `Referrer-Policy: same-origin`, error responses from the HTTP server itself
+  (an unsupported method, a malformed request) included. That policy sends
+  other sites no referrer; a stricter `no-referrer` would also make the browser
+  send `Origin: null` with this page's own form, which the check above refuses.
+  Paths on a page are shown relative to the working directory, never where the
+  server lives. Oversized or malformed form submissions are
   rejected, and a connection that sends nothing for 60 seconds while sending its
   request is closed. The limit is per read, not per request: a client that keeps
   trickling bytes holds its connection, which the cap below bounds.

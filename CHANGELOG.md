@@ -34,6 +34,12 @@ All notable changes to this project will be documented in this file.
 - Comparing catalogs is about twice as fast or better and uses less than half the memory when
   listings have their own slugs.
 - Bare `https://` and `www.` addresses in titles are escaped in Markdown reports.
+- The web UI keeps everything you typed when a run fails: a mistyped price or date no longer
+  resets the form. Number errors name the field by its label.
+- Web UI preview links open in a new tab, and the page title says what happened ("Error",
+  "Preview", "Export complete").
+- The web UI's dark-theme accent and error colours, and its field borders and placeholders in
+  both themes, have enough contrast to read.
 
 ### Fixed
 
@@ -69,6 +75,17 @@ All notable changes to this project will be documented in this file.
 - On Windows, a failed write over a read-only file no longer leaves a hidden `.tmp` file
   behind.
 - Docs: `pb-convert` reads NDJSON too, and a renamed profile starts a separate history.
+- The web UI's form works when the page is opened on a non-loopback address
+  (`--host 192.168.1.5` or a wildcard bind); every submit used to be refused with
+  "Cross-origin requests are not allowed."
+- The web UI refuses a form submitted from a page on another port of the same host by a
+  browser that sends no `Sec-Fetch-Site`.
+- Opening `/export` directly, for example from a restored tab, goes back to the form instead
+  of showing "not found".
+- A form of normal size that the web UI refuses gets its error response on Windows, where
+  the connection was sometimes reset instead.
+- The web UI's error for an unsupported comparison catalog, and its docs, list NDJSON among
+  the readable formats.
 
 ## 0.15.2 - 2026-11-02
 

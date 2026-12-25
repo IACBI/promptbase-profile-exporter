@@ -7,6 +7,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from contextlib import redirect_stdout
+from html.parser import HTMLParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch
@@ -24,6 +25,9 @@ from promptbase_exporter.web import (
     run_preview,
 )
 from tests.scratch import use_scratch_working_directory
+
+SECURITY_HEADERS = ("Content-Security-Policy", "X-Frame-Options",
+                    "X-Content-Type-Options", "Referrer-Policy")
 
 
 def setUpModule():
@@ -130,7 +134,7 @@ class RenderPreviewTests(unittest.TestCase):
         self.assertIn("3 selected from 3 prompts", page)
         self.assertIn("Nothing has been written.", page)
         self.assertIn('<a href="https://promptbase.com/prompt/newest"', page)
-        self.assertIn('rel="noopener noreferrer"', page)
+        self.assertIn('target="_blank" rel="noopener noreferrer"', page)
         self.assertEqual(page.count("<tr><td><a href="), 3)
 
     def test_wide_tables_scroll_inside_their_own_box(self):
@@ -179,11 +183,13 @@ class RenderPreviewTests(unittest.TestCase):
         self.assertIn("<th>Apps</th>", page)
 
 
-class PreviewOverHttpTests(unittest.TestCase):
+class LiveServerCase(unittest.TestCase):
+    """A running server whose previews list ``RECORDS``."""
+
     def setUp(self):
         self.server = web._make_server("127.0.0.1", 0)
         self.port = self.server.server_address[1]
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread = threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True)
         self.thread.start()
         self.addCleanup(self.thread.join, 5)
         self.addCleanup(self.server.server_close)
@@ -207,6 +213,16 @@ class PreviewOverHttpTests(unittest.TestCase):
             with error:
                 return error.code, error.read().decode()
 
+    def request(self, method, path, body=None, headers=None):
+        """One raw request: no redirect is followed and no header is added."""
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        self.addCleanup(connection.close)
+        connection.request(method, path, body=body, headers=headers or {})
+        response = connection.getresponse()
+        return response.status, dict(response.getheaders()), response.read()
+
+
+class PreviewOverHttpTests(LiveServerCase):
     def test_the_preview_button_previews_and_writes_nothing(self):
         # The web form accepts only output directories inside the working directory,
         # which the module runs from an empty scratch folder.
@@ -237,27 +253,17 @@ class PreviewOverHttpTests(unittest.TestCase):
 class ServerErrorTests(PreviewOverHttpTests):
     """Responses the http.server module builds itself, and failed writes."""
 
-    SECURITY_HEADERS = ("Content-Security-Policy", "X-Frame-Options",
-                        "X-Content-Type-Options", "Referrer-Policy")
-
-    def raw(self, method):
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
-        self.addCleanup(connection.close)
-        connection.request(method, "/")
-        response = connection.getresponse()
-        return response.status, dict(response.getheaders()), response.read()
-
     def test_an_unsupported_method_carries_the_security_headers(self):
         for method in ("PUT", "DELETE", "OPTIONS", "PATCH"):
             with self.subTest(method=method):
-                status, headers, body = self.raw(method)
+                status, headers, body = self.request(method, "/")
                 self.assertEqual(status, 501)
-                for name in self.SECURITY_HEADERS:
+                for name in SECURITY_HEADERS:
                     self.assertIn(name, headers)
                 self.assertTrue(body.startswith(b"501 "))
 
     def test_a_head_request_gets_headers_and_no_body(self):
-        status, headers, body = self.raw("HEAD")
+        status, headers, body = self.request("HEAD", "/")
         self.assertEqual(status, 501)
         self.assertIn("Content-Security-Policy", headers)
         self.assertEqual(body, b"")
@@ -270,6 +276,201 @@ class ServerErrorTests(PreviewOverHttpTests):
         self.assertIn("Permission denied (exports/x.txt).", body)
         self.assertNotIn(str(Path.cwd()), body)
         self.assertNotIn(Path.cwd().as_posix(), body)
+
+
+class ReferrerPolicyTests(LiveServerCase):
+    def origin_a_browser_sends(self, policy):
+        """The Origin of a form POST back to the page's own server (Fetch standard,
+        "append a request Origin header")."""
+        return "null" if policy == "no-referrer" else self.base
+
+    def test_a_form_on_any_page_passes_the_guard_without_sec_fetch_site(self):
+        for method, path in (("GET", "/"), ("GET", "/nope"), ("POST", "/export")):
+            with self.subTest(method=method, path=path):
+                _, headers, _ = self.request(method, path)
+                self.assertEqual(headers["Referrer-Policy"], "same-origin")
+                status, body = self.post(
+                    {"profile": "acb", "action": "preview"},
+                    {"Origin": self.origin_a_browser_sends(headers["Referrer-Policy"])},
+                )
+                self.assertEqual(status, 200)
+                self.assertIn("<h2>Preview</h2>", body)
+
+
+class RedirectTests(LiveServerCase):
+    def test_get_export_goes_back_to_the_form(self):
+        _, page_headers, _ = self.request("GET", "/")
+        for path in ("/export", "/export?x=//evil.example"):
+            with self.subTest(path=path):
+                status, headers, _ = self.request("GET", path)
+                self.assertEqual((status, headers.get("Location")), (303, "/"))
+                for name in SECURITY_HEADERS:
+                    self.assertEqual(headers[name], page_headers[name])
+
+
+class _FormReader(HTMLParser):
+    """What a browser would submit from the rendered form, by field name."""
+
+    def __init__(self, page):
+        super().__init__()
+        self.fields = {}
+        self._select = ""
+        self.feed(page)
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        name = attributes.get("name")
+        if tag == "select":
+            self._select = name
+            self.fields[name] = []
+        elif tag == "option" and "selected" in attributes:
+            self.fields[self._select].append(attributes["value"])
+        elif tag == "input" and attributes.get("type") != "checkbox":
+            self.fields[name] = [attributes["value"]]
+        elif tag == "input" and "checked" in attributes:
+            self.fields.setdefault(name, []).append(attributes["value"])
+
+
+class KeepsTheSubmittedFormTests(LiveServerCase):
+    HOSTILE = '"><script>alert(1)</script>&\''
+    SUBMITTED = {
+        "profile": ["@acb"],
+        "item_type": ["bundle"],
+        "layout": ["files"],
+        "mode": ["text"],
+        "format": ["json"],
+        "sort": ["views"],
+        "price_filter": ["paid"],
+        "domain": ["text, image"],
+        "prompt_type": ["gpt"],
+        "min_price": ["1.50"],
+        "max_price": ["1234567.5"],
+        "since": ["2026-01-01"],
+        "until": ["someday"],
+        "min_sales": ["2"],
+        "min_rating": ["4.5"],
+        "limit": ["ten"],
+        "output_dir": ["../elsewhere"],
+        "compare_file": ["old.json"],
+        "extra_fields": ["tags", "engine"],
+        "timestamp_filenames": ["1"],
+        "allow_missing_descriptions": ["1"],
+        "csv_safe": ["1"],
+        "compare_csv_safe": ["1"],
+    }
+
+    def test_a_validation_error_keeps_every_field(self):
+        self.assertEqual(
+            set(self.SUBMITTED) | {"action"},
+            set(re.findall(r'<(?:input|select|button)[^>]* name="(\w+)"', render_form())),
+        )
+        status, body = self.post(self.SUBMITTED)
+        self.assertEqual(status, 400)
+        self.assertIn("Limit must be an integer.", body)
+        shown = _FormReader(body).fields
+        for name, value in self.SUBMITTED.items():
+            with self.subTest(name=name):
+                self.assertEqual(sorted(shown.get(name, [])), sorted(value))
+
+    def test_an_error_leaves_unticked_boxes_unticked(self):
+        _, body = self.post({"profile": "acb", "limit": "ten"})
+        self.assertNotIn("checked>", body)
+
+    def test_an_unknown_option_falls_back_to_the_default(self):
+        selects = ("item_type", "layout", "mode", "format", "sort", "price_filter")
+        defaults = _FormReader(render_form()).fields
+        status, body = self.post({"profile": "@acb", **dict.fromkeys(selects, "bogus")})
+        self.assertEqual(status, 400)
+        shown = _FormReader(body).fields
+        self.assertEqual(shown["profile"], ["@acb"])
+        for name in selects:
+            with self.subTest(name=name):
+                self.assertEqual(shown[name], defaults[name])
+
+    def test_hostile_values_are_escaped_in_every_field(self):
+        texts = [
+            name for name, value in _FormReader(render_form()).fields.items()
+            if name not in ("item_type", "layout", "mode", "format", "sort", "price_filter")
+        ]
+        self.assertGreater(len(texts), 10)
+        fields = dict.fromkeys(self.SUBMITTED, self.HOSTILE)
+        status, body = self.post(fields)
+        self.assertEqual(status, 400)
+        self.assertNotIn("<script", body)
+        shown = _FormReader(body).fields
+        for name in texts:
+            with self.subTest(name=name):
+                self.assertEqual(shown[name], [self.HOSTILE])
+
+    def test_a_preview_keeps_the_numbers_as_typed(self):
+        # A reformatted 1234567.5 would read 1.23457e+06: another filter on the next run.
+        status, body = self.post(
+            {"profile": "acb", "action": "preview", "max_price": "1234567.5"}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(_FormReader(body).fields["max_price"], ["1234567.5"])
+
+    def test_a_form_that_cannot_be_read_shows_the_defaults(self):
+        for length in ("abc", str(web.MAX_FORM_BYTES + 1)):
+            with self.subTest(length=length):
+                status, _, body = self.request(
+                    "POST", "/export", headers={"Content-Length": length}
+                )
+                self.assertEqual(status, 400)
+                self.assertEqual(
+                    _FormReader(body.decode()).fields, _FormReader(render_form()).fields
+                )
+
+
+class PageTitleTests(LiveServerCase):
+    def title(self, page):
+        return re.search(r"<title>(.*?)</title>", page)[1]
+
+    def test_the_title_says_what_happened_first(self):
+        product = "PromptBase Profile Exporter"
+        self.assertEqual(self.title(render_form()), product)
+        _, body = self.post({"profile": "acb", "action": "preview"})
+        self.assertEqual(self.title(body), f"Preview - {product}")
+        _, body = self.post({"profile": ""})
+        self.assertEqual(self.title(body), f"Error - {product}")
+        result = web.WebExportResult(
+            username="acb", total_records=1, selected_records=1, text_records=1,
+            image_records=0, other_records=0, files=(),
+        )
+        self.assertEqual(self.title(render_form(result=result)), f"Export complete - {product}")
+
+
+def _contrast(first, second):
+    """WCAG 2 contrast ratio of two ``#rrggbb`` colours."""
+    def luminance(colour):
+        channels = [int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+    light, dark = sorted((luminance(first), luminance(second)), reverse=True)
+    return (light + 0.05) / (dark + 0.05)
+
+
+class ContrastTests(unittest.TestCase):
+    def themes(self):
+        blocks = re.findall(r":root \{(.*?)\}", render_form(), re.DOTALL)
+        light, dark = (dict(re.findall(r"--([\w-]+): (#\w{6});", block)) for block in blocks)
+        return {"light": light, "dark": {**light, **dark}}
+
+    def test_text_and_control_borders_reach_the_wcag_minimum(self):
+        for theme, colours in self.themes().items():
+            for name, minimum in (("text", 4.5), ("muted", 4.5), ("accent", 4.5),
+                                  ("danger", 4.5), ("field", 3.0)):
+                with self.subTest(theme=theme, colour=name):
+                    self.assertGreaterEqual(_contrast(colours[name], colours["panel"]), minimum)
+            with self.subTest(theme=theme, colour="button"):
+                self.assertGreaterEqual(_contrast("#ffffff", colours["button"]), 4.5)
+
+    def test_the_colours_are_used_where_they_were_measured(self):
+        css = " ".join(render_form().split())
+        self.assertRegex(css, r"input, select \{[^}]*border: 1px solid var\(--field\)")
+        self.assertRegex(css, r" button \{[^}]*background: var\(--button\)")
+        self.assertRegex(css, r"::placeholder \{[^}]*color: var\(--muted\)")
 
 
 class OpenBrowserTests(unittest.TestCase):

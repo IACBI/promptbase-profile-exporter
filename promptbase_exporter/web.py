@@ -65,7 +65,7 @@ DOWNLOAD_CONTENT_TYPES = {
     ".ndjson": "application/x-ndjson; charset=utf-8",
 }
 
-# Names that write_export actually produces:
+# Names that export_path actually produces:
 # "<username>_<mode>_<prompts|bundles|apps>[_YYYYMMDD_HHMMSS].<ext>". The /download endpoint
 # only serves files matching this, so it cannot disclose unrelated
 # supported-extension files (e.g. a stray secrets.json) in the working
@@ -212,6 +212,88 @@ def default_request() -> ExportRequest:
     return ExportRequest(profile_input="")
 
 
+# The options each select offers, by form field name.
+_SELECT_OPTIONS: dict[str, Sequence[str]] = {
+    "item_type": ITEM_TYPES,
+    "layout": LAYOUTS,
+    "mode": WEB_MODES,
+    "format": EXPORT_FORMATS,
+    "sort": SORT_OPTIONS,
+    "price_filter": PRICE_FILTERS,
+}
+_CHECKBOXES = (
+    "timestamp_filenames",
+    "allow_missing_descriptions",
+    "csv_safe",
+    "compare_csv_safe",
+)
+
+
+@dataclass(frozen=True)
+class FormState:
+    """What the form shows, by form field name.
+
+    The values are unescaped and may be exactly what a client sent, so ``render_form``
+    escapes each one.
+    """
+
+    values: Mapping[str, str]
+    checked: frozenset[str] = frozenset()
+    extra_fields: tuple[str, ...] = ()
+
+    @classmethod
+    def from_request(cls, request: ExportRequest) -> FormState:
+        flags = {
+            "timestamp_filenames": request.timestamp_filenames,
+            "allow_missing_descriptions": request.allow_missing_descriptions,
+            "csv_safe": request.csv_safe,
+            "compare_csv_safe": request.compare_csv_safe,
+        }
+        return cls(
+            values={
+                "profile": request.profile_input,
+                "item_type": request.item_type,
+                "layout": request.layout,
+                "mode": request.mode,
+                "format": request.export_format,
+                "sort": request.sort,
+                "price_filter": request.price_filter,
+                "domain": request.domain,
+                "prompt_type": request.prompt_type,
+                "min_price": _format_optional_float(request.min_price),
+                "max_price": _format_optional_float(request.max_price),
+                "since": request.since,
+                "until": request.until,
+                "min_sales": _format_optional_int(request.min_sales),
+                "min_rating": _format_optional_float(request.min_rating),
+                "limit": _format_optional_int(request.limit),
+                "output_dir": _shown_path(request.output_dir),
+                "compare_file": request.compare_file,
+            },
+            checked=frozenset(name for name, ticked in flags.items() if ticked),
+            extra_fields=request.extra_fields,
+        )
+
+    @classmethod
+    def from_form(cls, form_data: Mapping[str, str | Sequence[str]]) -> FormState:
+        """The submitted form as it was typed, valid or not."""
+        defaults = cls.from_request(default_request()).values
+        values = {
+            name: _single_value(form_data, name, default) for name, default in defaults.items()
+        }
+        for name, options in _SELECT_OPTIONS.items():
+            if values[name] not in options:
+                values[name] = defaults[name]
+        submitted_extras = parse_csv_option(_submitted_extra_fields(form_data))
+        return cls(
+            values=values,
+            checked=frozenset(
+                name for name in _CHECKBOXES if _as_bool(_single_value(form_data, name))
+            ),
+            extra_fields=tuple(name for name in EXTRA_FIELDS if name in submitted_extras),
+        )
+
+
 def build_request_config(
     form_data: Mapping[str, str | Sequence[str]],
     *,
@@ -250,13 +332,13 @@ def build_request_config(
     if price_filter not in PRICE_FILTERS:
         raise WebInputError(f"Unsupported price filter: {price_filter}.")
 
-    min_price = _parse_optional_float(form_data, "min_price")
-    max_price = _parse_optional_float(form_data, "max_price")
-    min_sales = _parse_optional_int(form_data, "min_sales", minimum=0)
-    min_rating = _parse_optional_float(form_data, "min_rating")
+    min_price = _parse_optional_float(form_data, "min_price", "Minimum price")
+    max_price = _parse_optional_float(form_data, "max_price", "Maximum price")
+    min_sales = _parse_optional_int(form_data, "min_sales", "Minimum sales", minimum=0)
+    min_rating = _parse_optional_float(form_data, "min_rating", "Minimum rating")
     if min_price is not None and max_price is not None and min_price > max_price:
         raise WebInputError("Minimum price cannot be greater than maximum price.")
-    limit = _parse_optional_int(form_data, "limit", minimum=1)
+    limit = _parse_optional_int(form_data, "limit", "Limit", minimum=1)
     since = _single_value(form_data, "since").strip()
     until = _single_value(form_data, "until").strip()
     since_created = _parse_optional_date(since, "since", end_of_day=False)
@@ -285,13 +367,8 @@ def build_request_config(
     compare_path = (
         _resolve_compare_path(compare_file, mode, exposed=exposed) if compare_file else None
     )
-    selected_extras = form_data.get("extra_fields", [])
     try:
-        extra_fields = parse_extra_fields(
-            selected_extras
-            if isinstance(selected_extras, str)
-            else ",".join(selected_extras)
-        )
+        extra_fields = parse_extra_fields(_submitted_extra_fields(form_data))
     except ValueError as exc:
         raise WebInputError(f"Extra fields: {exc}.") from exc
     if extra_fields and export_format == "txt":
@@ -482,7 +559,7 @@ def run_export(
                 if written_count != len(filtered):
                     raise WebInputError(
                         f"Validation failed for {_shown_path(output_path)}: "
-                        f"expected {len(filtered)}, wrote {written_count}."
+                        f"expected {len(filtered)}, found {written_count}."
                     )
                 pending.append((mode, output_path, content, written_count))
             for mode, output_path, content, written_count in pending:
@@ -507,26 +584,40 @@ def run_export(
 
 
 def render_form(
-    request: ExportRequest | None = None,
+    form: FormState | ExportRequest | None = None,
     *,
     result: WebExportResult | None = None,
     preview: WebPreview | None = None,
     error: str | None = None,
 ) -> str:
     """Render the local web UI as a complete HTML document."""
-    request = request or default_request()
-    since_value = escape_html(request.since)
-    until_value = escape_html(request.until)
-    output_dir_value = escape_html(_shown_path(request.output_dir))
+    state = form if isinstance(form, FormState) else FormState.from_request(
+        form or default_request()
+    )
+
+    def value(name: str) -> str:
+        return escape_html(state.values[name])
+
+    def select(name: str) -> str:
+        return render_select(name, _SELECT_OPTIONS[name], state.values[name])
+
+    def checked(name: str) -> str:
+        return _checked(name in state.checked)
+
+    # A screen reader announces the title when the page loads, so it leads with the outcome.
+    outcome = ""
     status_block = ""
     if preview:
+        outcome = "Preview - "
         status_block = _render_preview(preview)
     elif error:
+        outcome = "Error - "
         status_block = (
             '<section class="notice error"><h2>Error</h2>'
             f"<p>{escape_html(error)}</p></section>"
         )
     elif result:
+        outcome = "Export complete - "
         rows = "\n".join(_render_file_row(item) for item in result.files)
         kind = ITEM_TYPE_PLURALS[result.item_type]
         status_block = f"""
@@ -552,7 +643,7 @@ def render_form(
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PromptBase Profile Exporter</title>
+  <title>{outcome}PromptBase Profile Exporter</title>
   <style>
     :root {{
       color-scheme: light dark;
@@ -561,7 +652,9 @@ def render_form(
       --text: #16202a;
       --muted: #5f6b77;
       --line: #d9e1e8;
+      --field: #7d8a97;
       --accent: #1f7a5c;
+      --button: #1f7a5c;
       --danger: #a33d3d;
     }}
     @media (prefers-color-scheme: dark) {{
@@ -571,6 +664,9 @@ def render_form(
         --text: #f0f4f8;
         --muted: #adbac7;
         --line: #34414f;
+        --field: #6b7885;
+        --accent: #5cc49d;
+        --danger: #f08a8a;
       }}
     }}
     * {{ box-sizing: border-box; }}
@@ -622,12 +718,16 @@ def render_form(
     }}
     input, select {{
       width: 100%;
-      border: 1px solid var(--line);
+      border: 1px solid var(--field);
       border-radius: 6px;
       padding: 10px 12px;
       background: transparent;
       color: var(--text);
       font: inherit;
+    }}
+    ::placeholder {{
+      color: var(--muted);
+      opacity: 1;
     }}
     .checkline {{
       display: flex;
@@ -679,7 +779,7 @@ def render_form(
       border: 0;
       border-radius: 6px;
       padding: 10px 16px;
-      background: var(--accent);
+      background: var(--button);
       color: white;
       font: inherit;
       font-weight: 700;
@@ -751,109 +851,109 @@ def render_form(
       <div class="grid">
         <div class="full">
           <label for="profile">PromptBase profile</label>
-          <input id="profile" name="profile" value="{escape_html(request.profile_input)}"
+          <input id="profile" name="profile" value="{value("profile")}"
             placeholder="https://promptbase.com/profile/acb" required>
         </div>
         <div>
           <label for="item_type">Kind</label>
-          {render_select("item_type", ITEM_TYPES, request.item_type)}
+          {select("item_type")}
         </div>
         <div>
           <label for="layout">Layout</label>
-          {render_select("layout", LAYOUTS, request.layout)}
+          {select("layout")}
         </div>
         <div>
           <label for="mode">Mode</label>
-          {render_select("mode", WEB_MODES, request.mode)}
+          {select("mode")}
         </div>
         <div>
           <label for="format">Format</label>
-          {render_select("format", EXPORT_FORMATS, request.export_format)}
+          {select("format")}
         </div>
         <div>
           <label for="sort">Sort</label>
-          {render_select("sort", SORT_OPTIONS, request.sort)}
+          {select("sort")}
         </div>
         <div>
           <label for="price_filter">Price</label>
-          {render_select("price_filter", PRICE_FILTERS, request.price_filter)}
+          {select("price_filter")}
         </div>
         <div>
           <label for="domain">Domain filter</label>
-          <input id="domain" name="domain" value="{escape_html(request.domain)}"
+          <input id="domain" name="domain" value="{value("domain")}"
             placeholder="text,image">
         </div>
         <div>
           <label for="prompt_type">Type filter</label>
-          <input id="prompt_type" name="prompt_type" value="{escape_html(request.prompt_type)}"
+          <input id="prompt_type" name="prompt_type" value="{value("prompt_type")}"
             placeholder="gpt,claude,chatgpt-image">
         </div>
         <div>
           <label for="min_price">Minimum price</label>
           <input id="min_price" name="min_price" inputmode="decimal"
-            value="{escape_html(_format_optional_float(request.min_price))}" placeholder="0">
+            value="{value("min_price")}" placeholder="0">
         </div>
         <div>
           <label for="max_price">Maximum price</label>
           <input id="max_price" name="max_price" inputmode="decimal"
-            value="{escape_html(_format_optional_float(request.max_price))}" placeholder="10">
+            value="{value("max_price")}" placeholder="10">
         </div>
         <div>
           <label for="since">Since</label>
-          <input id="since" name="since" value="{since_value}" placeholder="2026-01-01">
+          <input id="since" name="since" value="{value("since")}" placeholder="2026-01-01">
         </div>
         <div>
           <label for="until">Until</label>
-          <input id="until" name="until" value="{until_value}" placeholder="2026-12-31">
+          <input id="until" name="until" value="{value("until")}" placeholder="2026-12-31">
         </div>
         <div>
           <label for="min_sales">Minimum sales</label>
           <input id="min_sales" name="min_sales" inputmode="numeric"
-            value="{escape_html(_format_optional_int(request.min_sales))}" placeholder="0">
+            value="{value("min_sales")}" placeholder="0">
         </div>
         <div>
           <label for="min_rating">Minimum rating</label>
           <input id="min_rating" name="min_rating" inputmode="decimal"
-            value="{escape_html(_format_optional_float(request.min_rating))}" placeholder="4.5">
+            value="{value("min_rating")}" placeholder="4.5">
         </div>
         <div>
           <label for="limit">Limit</label>
           <input id="limit" name="limit" inputmode="numeric"
-            value="{escape_html(_format_optional_int(request.limit))}" placeholder="50">
+            value="{value("limit")}" placeholder="50">
         </div>
         <div class="full">
           <label for="output_dir">Output directory</label>
-          <input id="output_dir" name="output_dir" value="{output_dir_value}">
+          <input id="output_dir" name="output_dir" value="{value("output_dir")}">
         </div>
         <div class="full">
           <label for="compare_file">Compare with existing catalog (optional)</label>
-          <input id="compare_file" name="compare_file" value="{escape_html(request.compare_file)}"
+          <input id="compare_file" name="compare_file" value="{value("compare_file")}"
             placeholder="exports/acb_all_prompts.json">
         </div>
         <fieldset class="full">
           <legend>Extra fields (not for txt)</legend>
           <div class="checks">
-            {_render_extra_field_checkboxes(request.extra_fields)}
+            {_render_extra_field_checkboxes(state.extra_fields)}
           </div>
         </fieldset>
         <label class="checkline">
           <input type="checkbox" name="timestamp_filenames" value="1"
-            {_checked(request.timestamp_filenames)}>
+            {checked("timestamp_filenames")}>
           Timestamp filenames
         </label>
         <label class="checkline">
           <input type="checkbox" name="allow_missing_descriptions" value="1"
-            {_checked(request.allow_missing_descriptions)}>
+            {checked("allow_missing_descriptions")}>
           Allow partial exports
         </label>
         <label class="checkline">
           <input type="checkbox" name="csv_safe" value="1"
-            {_checked(request.csv_safe)}>
+            {checked("csv_safe")}>
           CSV formula protection
         </label>
         <label class="checkline">
           <input type="checkbox" name="compare_csv_safe" value="1"
-            {_checked(request.compare_csv_safe)}>
+            {checked("compare_csv_safe")}>
           Comparison catalog is a protected CSV
         </label>
       </div>
@@ -882,7 +982,8 @@ def _render_preview(preview: WebPreview) -> str:
     kind = ITEM_TYPE_PLURALS[preview.item_type]
     rows = "\n".join(
         "<tr>"
-        f'<td><a href="{escape_html(row.url)}" rel="noopener noreferrer">'
+        f'<td><a href="{escape_html(row.url)}" target="_blank" '
+        'rel="noopener noreferrer">'
         f"{escape_html(row.title)}</a></td>"
         f"<td>{escape_html(row.domain)}</td><td>{escape_html(row.prompt_type)}</td>"
         f"<td>{escape_html(f'{row.price:g}')}</td><td>{row.views}</td><td>{row.sales}</td>"
@@ -987,6 +1088,10 @@ class PromptBaseWebHandler(BaseHTTPRequestHandler):
         if path == "/download":
             self._handle_download()
             return
+        if path == "/export":
+            # The address a result page leaves in the address bar.
+            self._send("See /\n", "text/plain; charset=utf-8", status=303, location="/")
+            return
         self._send_text("not found\n", status=404)
 
     def _handle_download(self) -> None:
@@ -1031,8 +1136,15 @@ class PromptBaseWebHandler(BaseHTTPRequestHandler):
             self._send_download(source, size, candidate.name, content_type)
 
     def do_POST(self) -> None:
+        try:
+            self._route_post()
+        except _CLIENT_DISCONNECT_ERRORS:  # as in do_GET
+            self.close_connection = True
+
+    def _route_post(self) -> None:
         path = urllib.parse.urlparse(self.path).path
         if path != "/export":
+            self._discard_body()
             self._send_text("not found\n", status=404)
             return
 
@@ -1040,40 +1152,38 @@ class PromptBaseWebHandler(BaseHTTPRequestHandler):
         # reject cross-origin (CSRF) and rebound-DNS requests before doing any work.
         rejection = self._reject_unsafe_request()
         if rejection is not None:
+            self._discard_body()
             self._send_text(f"{rejection}\n", status=403)
             return
 
         # Only the page is built in the try: the send happens after it, so a client
         # that disconnects while the response is written is not reported as a server
         # error and is not sent a second response.
-        request: ExportRequest | None = None
+        state: FormState | None = None
         status = 200
         try:
             form = self._read_form()
+            state = FormState.from_form(form)
             request = build_request_config(form, exposed=self._exposed())
             if _single_value(form, "action", "export") == "preview":
-                page = render_form(request, preview=run_preview(request))
+                page = render_form(state, preview=run_preview(request))
             else:
-                page = render_form(request, result=run_export(request))
+                page = render_form(state, result=run_export(request))
         except WebInputError as exc:
-            status, page = 400, render_form(request, error=str(exc))
+            status, page = 400, render_form(state, error=str(exc))
         except PromptBaseError as exc:
-            status, page = 502, render_form(request, error=str(exc))
+            status, page = 502, render_form(state, error=str(exc))
         except OSError as exc:
             status, page = 500, render_form(
-                request, error=f"Could not write export: {_describe_os_error(exc)}"
+                state, error=f"Could not write export: {_describe_os_error(exc)}"
             )
         except Exception as exc:  # pragma: no cover - last-resort web boundary
             # The type only: an arbitrary message could carry server paths.
             status, page = 500, render_form(
-                request, error=f"Unexpected error ({type(exc).__name__})."
+                state, error=f"Unexpected error ({type(exc).__name__})."
             )
 
-        try:
-            self._send_html(page, status=status)
-        except _CLIENT_DISCONNECT_ERRORS:
-            # The client went away; there is no one left to answer.
-            self.close_connection = True
+        self._send_html(page, status=status)
 
     def _exposed(self) -> bool:
         address = self.server.server_address
@@ -1126,20 +1236,15 @@ class PromptBaseWebHandler(BaseHTTPRequestHandler):
         return True
 
     def _origin_allowed(self, origin: str) -> bool:
-        try:
-            parts = urllib.parse.urlsplit(origin)
-        except ValueError:
-            return False
-        if parts.scheme not in {"http", "https"}:
-            return False
-        if parts.netloc in self._expected_authorities():
-            return True
-        # A wildcard bind accepts any IP literal as Host, so an Origin on another one is
-        # a different site: it must be the very authority the request was addressed to.
+        """Whether ``origin`` is the very authority the request was addressed to.
+
+        The Host header has been validated by then. A page on another port of this host
+        is another site, and so is ``null``, which sandboxed frames send.
+        """
         host_header = (self.headers.get("Host") or "").strip()
-        return bool(host_header) and parts.netloc == host_header and self._wildcard_ip_host(
-            parts.netloc
-        )
+        return bool(host_header) and origin in {
+            f"http://{host_header}", f"https://{host_header}"
+        }
 
     def _reject_unsafe_request(self) -> str | None:
         """Return an error string if the request is cross-origin or rebound.
@@ -1166,6 +1271,23 @@ class PromptBaseWebHandler(BaseHTTPRequestHandler):
         if origin is not None and not self._origin_allowed(origin):
             return "Cross-origin requests are not allowed."
         return None
+
+    def _discard_body(self) -> None:
+        """Read the body of a request that is about to be refused.
+
+        Closing a socket with unread data resets the connection on Windows, and the
+        client can lose the response. A failed read (a stalled client hits ``timeout``)
+        changes nothing: the refusal is sent either way.
+        """
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            return
+        if 0 < length <= MAX_FORM_BYTES:
+            try:
+                self.rfile.read(length)
+            except OSError:
+                self.close_connection = True
 
     def _read_form(self) -> Mapping[str, list[str]]:
         try:
@@ -1223,11 +1345,15 @@ class PromptBaseWebHandler(BaseHTTPRequestHandler):
         self.close_connection = True
         self._send_text(f"{code} {reason}\n", status=code)
 
-    def _send(self, body: str, content_type: str, *, status: int) -> None:
+    def _send(
+        self, body: str, content_type: str, *, status: int, location: str | None = None
+    ) -> None:
         data = body.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
+        if location is not None:
+            self.send_header("Location", location)
         self.send_header("X-Content-Type-Options", "nosniff")
         # The UI uses only inline CSS and a same-origin form; deny everything
         # else so a future markup mistake cannot load active content.
@@ -1237,7 +1363,9 @@ class PromptBaseWebHandler(BaseHTTPRequestHandler):
             "form-action 'self'; base-uri 'none'",
         )
         self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Referrer-Policy", "no-referrer")
+        # Not no-referrer: under it browsers send "Origin: null" with the page's own form,
+        # which the cross-origin guard refuses. Other sites still get no referrer.
+        self.send_header("Referrer-Policy", "same-origin")
         self.end_headers()
         if self.command != "HEAD":  # a HEAD response has headers only
             self.wfile.write(data)
@@ -1443,7 +1571,7 @@ def _resolve_compare_path(raw: str, mode: str, *, exposed: bool = False) -> Path
         )
     if path.suffix.lower() not in CATALOG_SUFFIXES:
         raise WebInputError(
-            "Comparison catalog must be a JSON, CSV, TXT, Markdown, or HTML file."
+            "Comparison catalog must be a JSON, CSV, TXT, Markdown, HTML, or NDJSON file."
         )
     if exposed and not _EXPORT_FILENAME_RE.fullmatch(path.name):
         raise WebInputError(
@@ -1503,9 +1631,16 @@ def _single_value(
     return str(value[0])
 
 
+def _submitted_extra_fields(form_data: Mapping[str, str | Sequence[str]]) -> str:
+    """The ticked extra fields as one comma-separated value."""
+    submitted = form_data.get("extra_fields", "")
+    return submitted if isinstance(submitted, str) else ",".join(submitted)
+
+
 def _parse_optional_float(
     data: Mapping[str, str | Sequence[str]],
     name: str,
+    label: str,
 ) -> float | None:
     raw = _single_value(data, name).strip()
     if not raw:
@@ -1513,26 +1648,26 @@ def _parse_optional_float(
     try:
         value = float(raw)
     except ValueError as exc:
-        raise WebInputError(f"{name.replace('_', ' ').title()} must be a number.") from exc
+        raise WebInputError(f"{label} must be a number.") from exc
     # float() accepts "nan" and "inf"; NaN compares false against every value
     # and would silently filter out all records.
     if not math.isfinite(value):
-        raise WebInputError(f"{name.replace('_', ' ').title()} must be a number.")
+        raise WebInputError(f"{label} must be a number.")
     if value < 0:
-        raise WebInputError(f"{name.replace('_', ' ').title()} cannot be negative.")
+        raise WebInputError(f"{label} cannot be negative.")
     return value
 
 
 def _parse_optional_int(
     data: Mapping[str, str | Sequence[str]],
     name: str,
+    label: str,
     *,
     minimum: int,
 ) -> int | None:
     raw = _single_value(data, name).strip()
     if not raw:
         return None
-    label = name.replace("_", " ").title()
     try:
         value = int(raw)
     except ValueError as exc:

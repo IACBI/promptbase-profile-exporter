@@ -630,6 +630,23 @@ class NewWebOptionTests(unittest.TestCase):
         self.assertIn('<option value="html">html</option>', html)
 
 
+class FieldLabelTests(unittest.TestCase):
+    def test_number_errors_name_the_field_by_its_label(self):
+        page = render_form()
+        for field, label in (
+            ("min_price", "Minimum price"),
+            ("max_price", "Maximum price"),
+            ("min_sales", "Minimum sales"),
+            ("min_rating", "Minimum rating"),
+            ("limit", "Limit"),
+        ):
+            self.assertIn(f'<label for="{field}">{label}</label>', page)
+            for value in ("abc", "-1"):
+                with self.subTest(field=field, value=value):
+                    with self.assertRaisesRegex(WebInputError, f"^{label} (must|cannot) be"):
+                        build_request_config({"profile": "acb", field: value})
+
+
 class CompareFileTests(unittest.TestCase):
     def test_accepts_catalog_inside_working_directory(self):
         with _in_directory() as root:
@@ -648,7 +665,8 @@ class CompareFileTests(unittest.TestCase):
             ({"mode": "all", "compare_file": "../catalog.json"}, "working directory"),
             ({"mode": "all", "compare_file": "//attacker.example/share/x.json"},
              "working directory"),
-            ({"mode": "all", "compare_file": "notes.yaml"}, "JSON, CSV, TXT"),
+            ({"mode": "all", "compare_file": "notes.yaml"},
+             "JSON, CSV, TXT, Markdown, HTML, or NDJSON"),
             ({"mode": "all", "compare_file": "missing.json"}, "not found"),
         ]
         with _in_directory():
@@ -1041,10 +1059,71 @@ class ClientDisconnectTests(unittest.TestCase):
         self.assertEqual(handler._send_html.call_count, 1)
 
 
+class RefusedPostBodyTests(unittest.TestCase):
+    """A refused POST is answered only after its body is read.
+
+    Closing a socket with unread data resets the connection on Windows, and the client
+    can lose the response.
+    """
+
+    CROSS_SITE = {"Host": "127.0.0.1:8765", "Sec-Fetch-Site": "cross-site"}
+
+    def _post(self, length, *, path="/export", read_error=None, send_error=None):
+        """Run do_POST on a refused request; return what it did, in order."""
+        handler = _make_handler({**self.CROSS_SITE, "Content-Length": length})
+        handler.path = path
+        handler.close_connection = False
+        events = []
+
+        def read(size):
+            events.append(("read", size))
+            if read_error is not None:
+                raise read_error
+            return b"x" * size
+
+        def send(_body, *, status):
+            events.append(("sent", status))
+            if send_error is not None:
+                raise send_error
+
+        handler.rfile = MagicMock()
+        handler.rfile.read.side_effect = read
+        handler._send_text = send
+        handler.do_POST()
+        return events, handler
+
+    def test_the_body_is_read_before_the_refusal(self):
+        for path, status in (("/export", 403), ("/nope", 404)):
+            for length in (1, MAX_FORM_BYTES):
+                with self.subTest(path=path, length=length):
+                    events, _ = self._post(str(length), path=path)
+                    self.assertEqual(events, [("read", length), ("sent", status)])
+
+    def test_a_large_missing_or_malformed_length_reads_nothing(self):
+        for length in (str(MAX_FORM_BYTES + 1), "0", "", "-1", "abc"):
+            with self.subTest(length=length):
+                self.assertEqual(self._post(length)[0], [("sent", 403)])
+
+    def test_the_refusal_does_not_depend_on_reading_the_body(self):
+        for error in (TimeoutError("timed out"), ConnectionResetError(104, "reset"),
+                      OSError("cannot read from timed out object")):
+            with self.subTest(error=type(error).__name__):
+                events, handler = self._post("5", read_error=error)
+                self.assertEqual(events, [("read", 5), ("sent", 403)])
+                self.assertTrue(handler.close_connection)
+
+    def test_a_client_that_left_is_closed_quietly(self):
+        gone = ConnectionResetError(104, "Connection reset")
+        for path in ("/export", "/nope"):
+            with self.subTest(path=path):
+                _, handler = self._post("5", path=path, read_error=gone, send_error=gone)
+                self.assertTrue(handler.close_connection)
+
+
 class GetDisconnectTests(unittest.TestCase):
     """A client that drops mid-response on a GET is closed quietly, not raised."""
 
-    PATHS = ("/healthz", "/", "/nope", "/download?file=exports/acb_all_prompts.json")
+    PATHS = ("/healthz", "/", "/export", "/nope", "/download?file=exports/acb_all_prompts.json")
 
     def _get(self, path, write_error):
         with _in_directory():
@@ -1131,13 +1210,58 @@ class WildcardHostTests(unittest.TestCase):
                     self.assertIsNone(_guard(bind, {"Host": host}))
 
 
+class OriginGuardTests(unittest.TestCase):
+    """An Origin is accepted only when it is the authority the request was sent to."""
+
+    def test_a_page_on_another_port_or_scheme_is_refused(self):
+        cases = (
+            ("127.0.0.1", "localhost:8765", "http://localhost"),
+            ("127.0.0.1", "127.0.0.1:8765", "http://127.0.0.1"),
+            ("127.0.0.1", "127.0.0.1:8765", "http://localhost:8765"),
+            ("192.168.1.5", "192.168.1.5:8765", "http://192.168.1.5"),
+            ("192.168.1.5", "192.168.1.5:8765", "http://192.168.1.5:9999"),
+            ("0.0.0.0", "192.168.1.5:8765", "http://192.168.1.5"),
+            ("0.0.0.0", "192.168.1.5:8765", "http://localhost:8765"),
+            ("127.0.0.1", "127.0.0.1:8765", "ftp://127.0.0.1:8765"),
+            ("127.0.0.1", "127.0.0.1:8765", "http://["),
+        )
+        for bind, host, origin in cases:
+            with self.subTest(bind=bind, host=host, origin=origin):
+                self.assertIsNotNone(_guard(bind, {"Host": host, "Origin": origin}))
+
+    def test_an_opaque_origin_is_refused_on_every_bind(self):
+        # Sandboxed frames send "null", so accepting it would let any site through.
+        for bind in ("127.0.0.1", "192.168.1.5", "0.0.0.0"):
+            with self.subTest(bind=bind):
+                headers = {"Host": f"{bind}:8765", "Origin": "null"}
+                self.assertIsNotNone(_guard(bind, headers))
+
+    def test_an_origin_without_a_host_header_is_refused(self):
+        for origin in ("http://127.0.0.1:8765", "http://"):
+            with self.subTest(origin=origin):
+                self.assertIsNotNone(_guard("127.0.0.1", {"Origin": origin}))
+
+    def test_a_lan_page_may_submit_its_own_form(self):
+        # Over plain http a browser sends no Sec-Fetch-Site to a non-loopback address.
+        for bind, authority in (
+            ("192.168.1.5", "192.168.1.5:8765"),
+            ("0.0.0.0", "192.168.1.5:8765"),
+            ("", "192.168.1.5:8765"),
+            ("::", "[fd00::5]:8765"),
+        ):
+            for scheme in ("http", "https"):
+                with self.subTest(bind=bind, scheme=scheme):
+                    headers = {"Host": authority, "Origin": f"{scheme}://{authority}"}
+                    self.assertIsNone(_guard(bind, headers))
+
+
 class LiveHostHeaderTests(unittest.TestCase):
     @staticmethod
     def _download_status(bind, host):
         """Status of a real request for /download (no file, so 400 means the host passed)."""
         with _make_server(bind, 0) as server:
             port = server.server_address[1]
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
             thread.start()
             try:
                 conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
