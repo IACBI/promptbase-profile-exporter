@@ -1,5 +1,7 @@
 import io
 import json
+import os
+import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -14,11 +16,12 @@ from promptbase_exporter.cli import (
     main,
     parse_datetime_ms,
 )
-from promptbase_exporter.client import PromptBaseError
+from promptbase_exporter.client import PromptBaseError, parse_profile_input
 from promptbase_exporter.formatting import (
     EXPORT_FORMATS,
     FORMAT_EXTENSIONS,
     format_records,
+    same_file,
     write_export,
     write_export_to_path,
 )
@@ -1342,6 +1345,316 @@ class ItemTypeCliTests(unittest.TestCase):
             )
         self.assertEqual((first, second), (0, 0))
         self.assertIn("Unchanged: 1", stdout)
+
+
+class OneRun:
+    """Runs a command in a scratch directory with the given records as the profile's."""
+
+    def setUp(self):
+        scratch = TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+
+    def path(self, name):
+        return str(self.root / name)
+
+    def write(self, name, records, **options):
+        path = self.root / name
+        write_export_to_path(
+            path, records, FORMATS_BY_SUFFIX[path.suffix.lower()], overwrite=True, **options
+        )
+        return str(path)
+
+    def files(self):
+        return {
+            path.relative_to(self.root).as_posix(): path.read_bytes()
+            for path in self.root.rglob("*") if path.is_file()
+        }
+
+    def run_pb(self, argv, records, **kwargs):
+        def fetch(profile_input, extra_fields=(), item_type="prompt"):
+            self.fetched.append(profile_input)
+            return Profile(parse_profile_input(profile_input), "u"), list(records)
+
+        self.fetched = []
+        with patch("promptbase_exporter.cli.fetch_prompts", side_effect=fetch):
+            return _quiet_main([*argv, "-o", self.path("out")])
+
+
+FORMATS_BY_SUFFIX = {".json": "json", ".csv": "csv", ".md": "markdown", ".txt": "txt"}
+A, B = record("A", "text", "gpt"), record("B", "text", "gpt")
+
+
+class DiffOutputCollisionTests(OneRun, unittest.TestCase):
+    """A report must never replace a catalog of the same run."""
+
+    def test_a_report_on_another_file_of_the_run_is_refused_before_the_fetch(self):
+        catalog = self.write("cat.json", [A, B])
+        dotted = str(self.root / "sub" / ".." / "cat.json")
+        new = self.path("n.json")
+        cases = {
+            "compare": ["--compare", catalog, "--diff-output", catalog],
+            "another spelling": ["--compare", catalog, "--diff-output", dotted],
+            "update-file": ["--update-file", catalog, "--diff-output", catalog],
+            "output-file": ["--compare", catalog, "--output-file", new, "--diff-output", new],
+            "given twice": ["--compare", catalog, "--diff-output", self.path("d.md"),
+                            "--diff-output", self.path("d.md")],
+        }
+        if os.path.normcase("A") == "a":
+            cases["case"] = ["--compare", catalog, "--diff-output", self.path("CAT.JSON")]
+        before = self.files()
+        for name, argv in cases.items():
+            with self.subTest(name):
+                code, _, stderr = self.run_pb(["@acb", "--mode", "all", *argv], [A])
+                self.assertEqual(code, EXIT_ERROR)
+                self.assertIn("error: --diff-output", stderr)
+                self.assertEqual(self.fetched, [])
+                self.assertEqual(self.files(), before)
+
+    def test_a_link_to_the_catalog_is_the_catalog(self):
+        catalog = self.write("cat.json", [A, B])
+        link = self.root / "link.json"
+        try:
+            os.link(catalog, link)
+        except OSError as exc:
+            self.skipTest(f"no hard links here: {exc}")
+        code, _, stderr = self.run_pb(
+            ["@acb", "--mode", "all", "--compare", catalog, "--diff-output", str(link)], [A]
+        )
+        self.assertEqual(code, EXIT_ERROR)
+        self.assertIn("choose another path", stderr)
+
+    def test_a_report_on_the_generated_export_is_refused_before_it_is_written(self):
+        catalog = self.write("cat.json", [A, B])
+        before = self.files()
+        code, _, stderr = self.run_pb(
+            ["@acb", "--mode", "all", "--format", "json", "--compare", catalog,
+             "--diff-output", self.path("out/acb_all_prompts.json")], [A]
+        )
+        self.assertEqual(code, EXIT_ERROR)
+        self.assertIn("choose another path", stderr)
+        self.assertEqual(self.files(), before)
+
+    def test_pb_diff_refuses_a_report_on_either_input(self):
+        old, new = self.write("old.json", [A]), self.write("new.json", [B])
+        before = self.files()
+        for reports in ([old], [new], [self.path("d.md"), self.path("d.md")]):
+            with self.subTest(reports=reports):
+                argv = [token for report in reports for token in ("--diff-output", report)]
+                code, _, stderr = DiffCommandTests._run(self, [old, new, *argv])
+                self.assertEqual(code, EXIT_ERROR)
+                self.assertIn("error: --diff-output", stderr)
+                self.assertEqual(self.files(), before)
+
+    def test_a_report_path_that_names_no_file_is_an_error(self):
+        old, new = self.write("old.json", [A]), self.write("new.json", [B])
+        code, _, stderr = self.run_pb(
+            ["@acb", "--mode", "all", "--compare", old, "--diff-output", "."], [A]
+        )
+        self.assertEqual(code, EXIT_ERROR)
+        self.assertIn("could not write diff report", stderr)
+        code, _, stderr = DiffCommandTests._run(self, [old, new, "--diff-output", "."])
+        self.assertEqual(code, EXIT_ERROR)
+        self.assertIn("could not write diff report", stderr)
+
+
+class DryRunTests(OneRun, unittest.TestCase):
+    """A dry run ends the way the real run would, and writes nothing."""
+
+    def dry(self, argv, records):
+        before = self.files()
+        result = self.run_pb(["@acb", "--mode", "all", "--dry-run", *argv], records)
+        self.assertEqual(self.files(), before)
+        return result
+
+    def test_the_comparison_runs_and_decides_the_exit_code(self):
+        catalog = self.write("cat.json", [A])
+        for flag in ("--compare", "--update-file"):
+            with self.subTest(flag):
+                code, out, _ = self.dry([flag, catalog, "--fail-on-diff"], [A, B])
+                self.assertEqual(code, EXIT_DIFF)
+                self.assertIn("- Added: 1", out)
+                self.assertIn("Dry run: no files written.", out)
+                self.assertEqual(self.dry([flag, catalog, "--fail-on-diff"], [A])[0], 0)
+                self.assertEqual(self.dry([flag, catalog], [A, B])[0], 0)
+
+    def test_a_report_is_not_written_and_the_run_says_so(self):
+        catalog = self.write("cat.json", [A])
+        code, out, _ = self.dry(
+            ["--compare", catalog, "--diff-output", self.path("d.json")], [A, B]
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("--diff-output report", out)
+
+    def test_an_unreadable_catalog_fails(self):
+        code, _, stderr = self.dry(["--compare", self.path("gone.json")], [A])
+        self.assertEqual(code, EXIT_ERROR)
+        self.assertIn("could not load comparison catalog", stderr)
+
+    def test_an_update_file_is_read_as_strictly_as_in_a_real_run(self):
+        catalog = self.root / "cat.json"
+        catalog.write_text("[null]", encoding="utf-8")
+        code, _, stderr = self.dry(["--update-file", str(catalog)], [A])
+        self.assertEqual(code, EXIT_ERROR)
+        self.assertIn("refusing to rewrite", stderr)
+        self.assertEqual(self.dry(["--compare", str(catalog)], [A])[0], 0)
+
+    def test_a_catalog_that_would_not_read_back_fails(self):
+        bad = PromptRecord("A", "x\n2.\nTitle: y\nDescription:\nz", "a", "gpt", "text", 1, 0.0)
+        for argv in ([], ["--output-file", self.path("o.txt")]):
+            with self.subTest(argv=argv):
+                code, _, stderr = self.dry(argv, [bad])
+                self.assertEqual(code, EXIT_ERROR)
+                self.assertIn("expected 1, found 2", stderr)
+
+    def test_an_output_file_the_run_would_not_replace_fails(self):
+        target = self.write("o.json", [A])
+        code, _, stderr = self.dry(["--output-file", target], [A])
+        self.assertEqual(code, EXIT_ERROR)
+        self.assertIn("Use --overwrite to replace it.", stderr)
+        self.assertEqual(self.dry(["--output-file", target, "--overwrite"], [A])[0], 0)
+
+    def test_listing_counts_does_not_compare(self):
+        code, out, _ = self.run_pb(
+            ["@acb", "--mode", "all", "--list-types", "--compare", self.path("gone.json")], [A]
+        )
+        self.assertEqual(code, 0)
+        self.assertNotIn("Catalog Diff", out)
+
+
+class ProfileIdentityTests(OneRun, unittest.TestCase):
+    def test_the_spellings_of_one_profile_are_fetched_once(self):
+        spellings = ["@acb", "acb", "https://promptbase.com/profile/acb"]
+        code, _, _ = self.run_pb([*spellings, "--mode", "all"], [A])
+        self.assertEqual((code, self.fetched), (0, ["@acb"]))
+        code, _, stderr = self.run_pb(
+            [*spellings, "--mode", "all", "--output-file", self.path("x.json")], [A]
+        )
+        self.assertEqual(code, 0, stderr)
+
+    def test_an_invalid_profile_is_reported_without_stopping_the_others(self):
+        code, _, stderr = self.run_pb(["https://evil.example/profile/x", "@acb"], [A])
+        self.assertEqual(code, EXIT_ERROR)
+        self.assertIn("must be on promptbase.com", stderr)
+        self.assertIn("out/acb_all_prompts.txt", self.files())
+
+    def test_a_second_profile_never_replaces_the_first_ones_export(self):
+        names = [("foo", "foo_")]
+        if os.path.normcase("F") == "f" or sys.platform == "darwin":
+            names.append(("foo", "Foo"))
+        for first, second in names:
+            for argv in ([], ["--dry-run"], ["--layout", "files"]):
+                with self.subTest(second=second, argv=argv):
+                    code, _, stderr = self.run_pb([first, second, "--mode", "all", *argv], [A])
+                    self.assertEqual(code, EXIT_ERROR)
+                    self.assertIn(f"@{second}", stderr)
+                    self.assertIn(f"already used for @{first}", stderr)
+
+    def test_a_first_profile_that_wrote_nothing_claims_no_file(self):
+        def fetch(profile_input, extra_fields=(), item_type="prompt"):
+            if profile_input == "foo":
+                raise PromptBaseError("Profile not found: foo")
+            return Profile("foo_", "u"), [A]
+
+        with patch("promptbase_exporter.cli.fetch_prompts", side_effect=fetch):
+            _, _, stderr = _quiet_main(["foo", "foo_", "--mode", "all", "-o", self.path("out")])
+        self.assertNotIn("foo_", stderr)
+        self.assertEqual(len(self.files()), 1)
+
+
+class OverwriteHintTests(OneRun, unittest.TestCase):
+    def test_the_hint_is_given_only_when_the_destination_exists(self):
+        (self.root / "file").write_text("x", encoding="utf-8")
+        inside = str(self.root / "file" / "o.json")
+        for extra in ([], ["--overwrite"]):
+            code, _, stderr = self.run_pb(
+                ["@acb", "--mode", "all", "--output-file", inside, *extra], [A]
+            )
+            self.assertEqual(code, EXIT_ERROR)
+            self.assertIn("could not write", stderr)
+            self.assertNotIn("Use --overwrite", stderr)
+        code, _, stderr = self.run_pb(
+            ["@acb", "--mode", "all", "--output-file", self.write("there.json", [A])], [A]
+        )
+        self.assertEqual(code, EXIT_ERROR)
+        self.assertIn("already exists", stderr)
+        self.assertIn("Use --overwrite to replace it.", stderr)
+
+    def test_an_output_path_that_names_no_file_is_an_error(self):
+        code, _, stderr = self.run_pb(
+            ["@acb", "--mode", "all", "--format", "json", "--output-file", ".", "--overwrite"], [A]
+        )
+        self.assertEqual(code, EXIT_ERROR)
+        self.assertIn("could not write", stderr)
+
+
+class SameFileTests(OneRun, unittest.TestCase):
+    def test_letter_case_is_ignored_on_macos_only_while_a_file_is_missing(self):
+        upper, lower = self.root / "Q.md", self.root / "q.md"
+        with patch("os.path.normcase", side_effect=lambda path: path):
+            with patch("sys.platform", "darwin"):
+                self.assertTrue(same_file(upper, lower))
+                self.assertFalse(same_file(upper, self.root / "r.md"))
+            with patch("sys.platform", "linux"):
+                self.assertFalse(same_file(upper, lower))
+
+    def test_two_existing_files_are_told_apart(self):
+        first, second = self.root / "a.md", self.root / "b.md"
+        first.write_text("a", encoding="utf-8")
+        second.write_text("a", encoding="utf-8")
+        self.assertFalse(same_file(first, second))
+        self.assertTrue(same_file(first, self.root / "sub" / ".." / "a.md"))
+
+
+class ForgottenCompareCsvSafeTests(OneRun, unittest.TestCase):
+    BULLETS = PromptRecord("A", "Uses:\n- one\n- two", "a", "gpt", "text", 1, 1.0)
+
+    def rewrite(self, catalog, *argv):
+        return self.run_pb(
+            ["@acb", "--mode", "all", "--update-file", catalog, "--csv-safe", *argv],
+            [self.BULLETS],
+        )
+
+    def test_rewriting_a_safe_catalog_without_the_flag_warns(self):
+        catalog = self.write("u.csv", [self.BULLETS], csv_safe=True)
+        code, out, stderr = self.rewrite(catalog)
+        self.assertEqual(code, 0)
+        self.assertIn("- Changed: 1", out)
+        self.assertIn("Add --compare-csv-safe if it is one", stderr)
+
+        code, out, stderr = self.rewrite(catalog, "--compare-csv-safe")
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertIn("- Changed: 0", out)
+
+    def test_protecting_an_ordinary_catalog_does_not_warn(self):
+        catalog = self.write("u.csv", [self.BULLETS])
+        code, out, stderr = self.rewrite(catalog)
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertIn("- Changed: 0", out)
+
+
+class DroppedExtraFieldsTests(OneRun, unittest.TestCase):
+    TAGGED = PromptRecord("A", "d", "a", "gpt", "text", 1, 1.0, tags=("x",), engine="e")
+
+    def test_a_rewrite_that_drops_extra_fields_warns(self):
+        for name in ("u.json", "u.csv"):
+            with self.subTest(name=name):
+                catalog = self.write(name, [self.TAGGED], extra_fields=("tags", "engine"))
+                code, _, stderr = self.run_pb(
+                    ["@acb", "--mode", "all", "--update-file", catalog,
+                     "--extra-fields", "tags"], [self.TAGGED]
+                )
+                self.assertEqual(code, 0)
+                self.assertIn("warning: ", stderr)
+                self.assertIn("extra fields this run does not write: engine.", stderr)
+                self.assertIn("--extra-fields tags,engine", stderr)
+
+    def test_no_warning_when_nothing_is_dropped(self):
+        catalog = self.write("u.json", [self.TAGGED], extra_fields=("tags",))
+        for argv in (["--update-file", catalog, "--extra-fields", "tags"], ["--compare", catalog]):
+            with self.subTest(argv=argv):
+                _, _, stderr = self.run_pb(["@acb", "--mode", "all", *argv], [self.TAGGED])
+                self.assertEqual(stderr, "")
 
 
 if __name__ == "__main__":

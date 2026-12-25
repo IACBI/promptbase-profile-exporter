@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -7,6 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from promptbase_exporter.convert import (
+    convert_catalog,
     main,
     present_extra_fields,
     record_from_dict,
@@ -446,6 +448,65 @@ class ReviewFindingsTests(unittest.TestCase):
             expected = direct.read_bytes()
         self.assertEqual(exit_code, 0)
         self.assertEqual(back, expected)
+
+
+class NothingInventedTests(unittest.TestCase):
+    def _convert(self, change, name="src.json", target="csv"):
+        """Convert two records after ``change`` edited the second; the error, if any."""
+        rows = [record_to_dict(r, ("tags", "engine")) for r in sample_records()[:2]]
+        change(rows[1])
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / name
+            source.write_text(json.dumps(rows), encoding="utf-8")
+            destination = Path(directory) / f"out.{target}"
+            try:
+                convert_catalog(source, destination, target)
+            except ValueError as exc:
+                self.assertFalse(destination.exists())
+                return str(exc)
+        return ""
+
+    def test_a_missing_text_column_stops_the_conversion(self):
+        # The loader used to add an empty one, and the URL became .../prompt/ with no slug.
+        for column in ("title", "description", "slug"):
+            with self.subTest(column):
+                message = self._convert(lambda row, column=column: row.pop(column))
+                self.assertIn(f"record 2: catalog has no {column} column(s)", message)
+
+    def test_text_of_the_wrong_type_stops_the_conversion(self):
+        for column in ("title", "description", "slug", "type", "domain", "engine"):
+            for value in (["x"], 5, {"a": 1}, False):
+                with self.subTest(column=column, value=value):
+                    message = self._convert(
+                        lambda row, column=column, value=value: row.update({column: value})
+                    )
+                    self.assertIn(f"record 2: {column} is not text", message)
+
+    def test_tags_that_are_not_a_list_of_text_stop_the_conversion(self):
+        for value in (5, [None, 1], {"a": 1}, True, ["ok", 2]):
+            with self.subTest(value=value):
+                message = self._convert(lambda row, value=value: row.update({"tags": value}))
+                self.assertIn("record 2: tags is not a list of text", message)
+
+    def test_null_text_stays_empty(self):
+        self.assertEqual(self._convert(lambda row: row.update({"engine": None, "tags": None})), "")
+
+    def test_the_source_is_recognised_through_a_link(self):
+        with TemporaryDirectory() as directory:
+            source = write(directory, "src.json", sample_records(), "json")
+            link = Path(directory) / "link.json"
+            try:
+                os.link(source, link)
+            except OSError as exc:  # a filesystem without hard links
+                self.skipTest(str(exc))
+            with self.assertRaisesRegex(ValueError, "the output file is the source file"):
+                convert_catalog(source, link, "json", overwrite=True)
+
+    def test_messages_name_every_readable_format(self):
+        with TemporaryDirectory() as directory:
+            source = write(directory, "src.txt", sample_records(), "txt")
+            _, _, stderr = run([str(source), "-f", "json"])
+        self.assertIn("JSON, CSV, HTML, or NDJSON", stderr)
 
 
 if __name__ == "__main__":

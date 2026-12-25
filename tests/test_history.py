@@ -203,6 +203,11 @@ class BaselineTests(unittest.TestCase):
         with self.assertRaisesRegex(history.HistoryError, "oldest is 20.0 days older"):
             history.choose_baseline(snaps, days=25)
 
+    def test_the_age_of_the_oldest_snapshot_is_rounded_down(self):
+        # "no snapshot is 7 days older ...; the oldest is 7.0 days older" said both.
+        with self.assertRaisesRegex(history.HistoryError, "oldest is 6.9 days older"):
+            history.choose_baseline(self.snaps([0, 6.999]), days=7)
+
     def test_fewer_than_two_snapshots_cannot_be_compared(self):
         for count in (0, 1):
             with self.subTest(count=count), self.assertRaisesRegex(
@@ -759,6 +764,11 @@ class AuditFindingTests(unittest.TestCase):
         self.assertEqual(history._number(0.0000004), "0.0000004")
         self.assertEqual(history._delta(0.0000001, 0.0000005), "+0.0000004")
 
+    def test_a_change_shows_no_floating_point_noise(self):
+        self.assertEqual(history._delta(4.5, 4.55), "+0.05")
+        self.assertEqual(history._delta(4.73, 4.7), "-0.03")
+        self.assertEqual(history._delta(0.3, 0.3), "0")
+
     def test_first_snapshots_at_the_same_time_share_one_new_file(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "race.sqlite"
@@ -854,6 +864,39 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("Profile not found: ghost", stderr)
         self.assertIn("Recorded snapshot 1", stdout)
+
+    def test_a_counter_too_large_to_store_does_not_stop_the_others(self):
+        for label, records in (
+            ("one counter", [rec("a", views=2**63)]),
+            ("their sum", [rec("a", views=2**62), rec("b", views=2**62)]),
+        ):
+            outcomes = [(Profile("big", "u"), records), (Profile("acb", "u"), [rec("a")])]
+            with self.subTest(label), TemporaryDirectory() as directory, patch(
+                "promptbase_exporter.history.fetch_prompts", side_effect=outcomes
+            ):
+                db = Path(directory) / "h.sqlite"
+                code, stdout, stderr = run(["snapshot", "@big", "@acb", "--db", str(db)])
+                listed = run(["list", "--db", str(db)])[1]
+                self.assertEqual(code, 1)
+                self.assertIn("error: @big: a counter is too large to store", stderr)
+                self.assertIn("for @acb", stdout)
+                self.assertEqual(listed.count("\n"), 1)  # nothing half-written for @big
+
+    def test_a_report_never_replaces_the_history_file(self):
+        with TemporaryDirectory() as directory:
+            db = Path(directory) / "h.sqlite"
+            store(db, "acb", [(0, [rec("a")]), (1, [rec("a", sales=1)])])
+            before = db.read_bytes()
+            (Path(directory) / "sub").mkdir()
+            for command in ("report", "compare"):
+                for output in (db, Path(directory) / "sub" / ".." / "h.sqlite"):
+                    with self.subTest(command=command, output=output):
+                        code, stdout, stderr = run(
+                            [command, "--db", str(db), "-o", str(output)]
+                        )
+                        self.assertEqual((code, stdout), (1, ""))
+                        self.assertIn("the output file is the history file", stderr)
+                        self.assertEqual(db.read_bytes(), before)
 
     def test_aliases_of_one_profile_are_recorded_once(self):
         with TemporaryDirectory() as directory, self.fetch() as fetch:

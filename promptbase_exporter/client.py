@@ -3,7 +3,6 @@ from __future__ import annotations
 import http.client
 import json
 import math
-import ssl
 import threading
 import time
 import urllib.error
@@ -14,6 +13,8 @@ from collections.abc import Callable, Sequence
 from typing import Any, TypeVar
 
 from . import __version__
+from .console import _CONTROL_CHARACTERS, printable
+from .formatting import _storable
 from .models import EXTRA_FIELDS, ITEM_TYPES, Profile, PromptRecord
 
 T = TypeVar("T")
@@ -107,7 +108,7 @@ class PromptBaseError(RuntimeError):
     """Raised when PromptBase public data cannot be resolved."""
 
 
-# Hosts whose profile URLs are accepted. urlparse().hostname is already lowercased.
+# Hosts whose profile URLs are accepted. urlsplit().hostname is already lowercased.
 PROMPTBASE_HOSTS = frozenset({"promptbase.com", "www.promptbase.com"})
 
 
@@ -130,8 +131,11 @@ def _username(profile_input: str) -> str:
     # otherwise be taken as the username itself.
     if raw.lower().startswith(("promptbase.com/", "www.promptbase.com/")):
         raw = f"https://{raw}"
+    elif raw.lstrip("/").lower().startswith("profile/"):
+        raw = f"https://promptbase.com/{raw.lstrip('/')}"
     try:
-        parsed = urllib.parse.urlparse(raw)
+        # Not urlparse: it cuts "foo;bar" to "foo", another profile.
+        parsed = urllib.parse.urlsplit(raw)
     except ValueError as exc:  # e.g. an unclosed "[" read as an IPv6 address
         raise PromptBaseError(f"Not a valid profile URL: {exc}.") from None
 
@@ -145,21 +149,24 @@ def _username(profile_input: str) -> str:
             )
         path_parts = [part for part in parsed.path.split("/") if part]
         if len(path_parts) >= 2 and path_parts[0].lower() == "profile":
-            return path_parts[1].lstrip("@")
+            username = urllib.parse.unquote(path_parts[1]).strip().lstrip("@")
+            # "%0A" would otherwise put a line break in every message naming the profile.
+            if _CONTROL_CHARACTERS.search(username) or len(username.splitlines()) > 1:
+                raise PromptBaseError("Profile URL has a control character in the username.")
+            return username
         raise PromptBaseError(
             "Expected a PromptBase profile URL like "
             "https://promptbase.com/profile/username."
         )
-
-    if raw.lower().startswith("profile/"):
-        return raw.split("/", 1)[1].strip("/").lstrip("@")
 
     return raw.lstrip("@")
 
 
 def firestore_value(value: dict[str, Any]) -> Any:
     if "stringValue" in value:
-        return value["stringValue"]
+        text = value["stringValue"]
+        # Exports are written this way, so a comparison must see the same text.
+        return _storable(text) if isinstance(text, str) else text
     if "integerValue" in value:
         return int(value["integerValue"])
     if "doubleValue" in value:
@@ -236,6 +243,9 @@ def documents_from_response(rows: Any) -> list[dict[str, Any]]:
     """
     if not isinstance(rows, list):
         raise PromptBaseError("PromptBase query returned an unexpected response shape.")
+    error = _row_error(rows)
+    if error is not None:
+        raise error
 
     docs: list[dict[str, Any]] = []
     for row in rows:
@@ -259,13 +269,38 @@ def documents_from_response(rows: Any) -> list[dict[str, Any]]:
     return docs
 
 
+class _RowError(PromptBaseError):
+    """A failure Firestore reports in a row of an HTTP 200 response."""
+
+    def __init__(self, error: Any) -> None:
+        code = error.get("code") if isinstance(error, dict) else None
+        message = error.get("message") if isinstance(error, dict) else error
+        self.transient = isinstance(code, int) and code in TRANSIENT_HTTP_STATUS_CODES
+        label = "an error" if code is None else f"error {printable(code)}"
+        super().__init__(f"PromptBase reported {label}: {printable(message)}")
+
+
+def _row_error(rows: Any) -> _RowError | None:
+    """The first error row: without it, a query cut short would pass for a complete one."""
+    for row in rows if isinstance(rows, list) else ():
+        if isinstance(row, dict) and "error" in row:
+            return _RowError(row["error"])
+    return None
+
+
 def _open_json_with_retry(request: urllib.request.Request) -> Any:
     last_error: Exception | None = None
     for attempt in range(1, MAX_RETRIES + 1):
         delay = 0.8 * attempt
         try:
             with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
-                return _read_json(response)
+                rows = _read_json(response)
+            error = _row_error(rows)
+            if error is None:
+                return rows
+            last_error = error
+            if not error.transient or attempt == MAX_RETRIES:
+                break
         except urllib.error.HTTPError as exc:
             # The error doubles as the open HTTP response; release its socket.
             exc.close()
@@ -274,17 +309,13 @@ def _open_json_with_retry(request: urllib.request.Request) -> Any:
                 break
             delay = max(delay, _retry_after_seconds(exc))
         # urlopen only wraps errors from sending the request in URLError; a
-        # dropped connection while awaiting or reading the response surfaces
-        # raw (e.g. RemoteDisconnected, IncompleteRead), so retry those too.
+        # connection lost while awaiting or reading the response surfaces raw
+        # (e.g. RemoteDisconnected, IncompleteRead, "no route to host").
         except (
-            TimeoutError,
-            ConnectionError,
-            ssl.SSLError,  # a TLS stream cut while reading the body
-            http.client.IncompleteRead,
-            http.client.BadStatusLine,
-            urllib.error.URLError,
-            json.JSONDecodeError,
-            UnicodeDecodeError,  # a body that is not UTF-8, e.g. from a proxy
+            OSError,  # URLError, timeouts, and a TLS stream cut in the body included
+            http.client.HTTPException,
+            # Not JSON, not UTF-8 (e.g. from a proxy), or an integer of over 4,300 digits.
+            ValueError,
             # A truncated or corrupt gzip body, the compressed IncompleteRead.
             EOFError,
             zlib.error,
@@ -678,7 +709,7 @@ def _float_field(item: dict[str, Any], field: str) -> float:
         return 0.0
     try:
         number = float(value)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:  # OverflowError: a huge integer
         raise PromptBaseError(
             f"Expected numeric PromptBase field '{field}', got {value!r}"
         ) from exc

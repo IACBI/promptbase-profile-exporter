@@ -23,7 +23,7 @@ with open(os.environ["STUB_ARGS_FILE"], "w", encoding="utf-8") as handle:
     handle.write("\\n".join(args))
 lines = int(os.environ.get("STUB_REPORT_LINES", "3"))
 for index, arg in enumerate(args):
-    if arg != "--diff-output":
+    if arg != "--diff-output" or "--dry-run" in args:  # a dry run writes no report
         continue
     path = args[index + 1]
     if path.endswith(".md"):
@@ -134,6 +134,14 @@ class ExportStepTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("PromptBase Catalog Diff", self.summary.read_text("utf-8"))
         self.assertEqual(self.outputs_dict()["exit-code"], "2")
+
+    def test_a_dry_run_without_a_report_leaves_the_comparison_outputs_unset(self):
+        for code in ("0", "2"):
+            with self.subTest(code=code):
+                result = self.run_step(UPDATE_FILE="c.json", DRY_RUN="true", STUB_EXIT=code)
+                self.assertEqual(result.returncode, int(code), result.stderr)
+                self.assertEqual(self.outputs_dict(), {"exit-code": code})
+                self.assertEqual(self.summary.read_text("utf-8"), "")
 
     def test_an_oversized_report_is_cut_below_the_summary_limit(self):
         result = self.run_step(UPDATE_FILE="c.json", STUB_REPORT_LINES="300000")

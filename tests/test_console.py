@@ -137,5 +137,27 @@ class PrintableTests(unittest.TestCase):
         self.assertNotIn("\n::warning", stderr.getvalue())
 
 
+class WorkflowCommandTests(unittest.TestCase):
+    def test_a_legacy_command_token_is_broken_anywhere_in_the_text(self):
+        # The Actions runner reads "##[command]" wherever it is on a line.
+        for text, shown in (
+            ("Nice ##[set-env name=X]v", "Nice # #[set-env name=X]v"),
+            ("###[error]x", "## #[error]x"),
+            ("#\x00#[error]x", "# #[error]x"),
+            ("##[a]##[b]", "# #[a]# #[b]"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(printable(text), shown)
+
+    def test_a_command_at_the_start_of_the_text_is_broken(self):
+        # The runner skips leading spaces, so an indented line is no protection.
+        self.assertEqual(printable(" ::error::x"), ": :error::x")
+        self.assertEqual(printable("std::vector"), "std::vector")
+
+    def test_ordinary_hashes_are_unchanged(self):
+        for text in ("## Heading", "#[tag]", "C## [x]"):
+            self.assertEqual(printable(text), text)
+
+
 if __name__ == "__main__":
     unittest.main()
