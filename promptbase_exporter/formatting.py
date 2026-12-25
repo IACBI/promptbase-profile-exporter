@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import csv
 import html
 import io
@@ -7,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
@@ -843,7 +845,12 @@ def _atomic_write_bytes(path: Path, data: bytes) -> None:
             shutil.copymode(path, temp_path)
         os.replace(temp_path, path)
     except BaseException:
-        temp_path.unlink(missing_ok=True)
+        # A read-only target makes the swap fail on Windows, and copymode has by then
+        # made the temp file read-only too, which Windows refuses to delete.
+        with contextlib.suppress(OSError):
+            temp_path.chmod(stat.S_IWRITE)
+        with contextlib.suppress(OSError):
+            temp_path.unlink()
         raise
 
 

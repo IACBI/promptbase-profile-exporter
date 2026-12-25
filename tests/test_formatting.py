@@ -1000,5 +1000,26 @@ class EscapeMarkdownAddressTests(unittest.TestCase):
         self.assertEqual(escape_markdown("Ratio 3:2, v1.5 e.g. a://"), r"Ratio 3:2, v1.5 e.g. a\://")
 
 
+class ReadOnlyTargetTests(unittest.TestCase):
+    def test_a_failed_swap_over_a_read_only_file_leaves_no_temp_file(self):
+        # On Windows the swap fails for a read-only target, and the temp file, which had
+        # taken over its mode, could then not be deleted either.
+        with TemporaryDirectory() as directory:
+            output_path = Path(directory) / "catalog.json"
+            output_path.write_text("[]\n", encoding="utf-8")
+            output_path.chmod(0o444)
+            try:
+                with patch("promptbase_exporter.formatting.os.replace",
+                           side_effect=PermissionError("denied")), \
+                        self.assertRaisesRegex(PermissionError, "denied"):
+                    write_export_to_path(
+                        output_path, [record("Text One", "text", 1)], "json", overwrite=True
+                    )
+                self.assertEqual(os.listdir(directory), ["catalog.json"])
+            finally:
+                for leftover in Path(directory).iterdir():
+                    leftover.chmod(0o666)
+
+
 if __name__ == "__main__":
     unittest.main()
