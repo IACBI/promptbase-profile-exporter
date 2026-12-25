@@ -22,10 +22,12 @@ from promptbase_exporter.client import (
     PROMPT_ITEM_SCHEMA_FIELDS,
     USER_AGENT,
     PromptBaseError,
+    _float_field,
     _open_json_with_retry,
     _raise_if_schema_changed,
     _run_query,
     _run_query_all,
+    documents_from_response,
     fetch_prompt_details,
     fetch_prompt_items,
     fetch_prompts,
@@ -689,6 +691,49 @@ class RetryTests(unittest.TestCase):
                 self.assertEqual(
                     self._sleep_before_retry(self._retry_after_error(429, value)), 0.8
                 )
+
+
+class EscapingErrorTests(unittest.TestCase):
+    """Failures that used to reach the user as a traceback and stop the other profiles."""
+
+    def test_any_network_failure_is_retried_then_reported(self):
+        for error in (
+            OSError(113, "No route to host"),
+            http.client.HTTPException("got more than 100 headers"),
+        ):
+            with self.subTest(error=error), patch(
+                "promptbase_exporter.client.urllib.request.urlopen", side_effect=error
+            ) as urlopen, patch("promptbase_exporter.client.time.sleep"), \
+                    self.assertRaisesRegex(PromptBaseError, "query failed"):
+                _open_json_with_retry(MagicMock())
+            self.assertEqual(urlopen.call_count, MAX_RETRIES)
+
+    def test_an_integer_too_long_for_python_is_reported(self):
+        def respond(*args, **kwargs):
+            return RetryTests._response(b"[" + b"9" * 5000 + b"]")
+
+        with patch(
+            "promptbase_exporter.client.urllib.request.urlopen", side_effect=respond
+        ), patch("promptbase_exporter.client.time.sleep"), \
+                self.assertRaisesRegex(PromptBaseError, "query failed"):
+            _open_json_with_retry(MagicMock())
+
+    def test_a_number_too_large_for_a_float_is_reported(self):
+        with self.assertRaisesRegex(PromptBaseError, "numeric PromptBase field 'price'"):
+            _float_field({"price": 10**400}, "price")
+
+
+class LoneSurrogateTests(unittest.TestCase):
+    def test_a_lone_surrogate_becomes_the_replacement_character(self):
+        rows = [{"document": {"name": "n", "fields": {
+            "title": {"stringValue": "x\ud800y"},
+            "tags": {"arrayValue": {"values": [{"stringValue": "\udfff"}]}},
+            "plain": {"stringValue": "pin \U0001f4cc"},
+        }}}]
+        document = documents_from_response(rows)[0]
+        self.assertEqual(document["title"], "x\ufffdy")
+        self.assertEqual(document["tags"], ["\ufffd"])
+        self.assertEqual(document["plain"], "pin \U0001f4cc")
 
 
 class ExtraFieldsFetchTests(unittest.TestCase):

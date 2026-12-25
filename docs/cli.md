@@ -35,10 +35,16 @@ pb acb
 pb @acb
 ```
 
+In a URL or a `profile/...` path, percent-encoded characters are decoded and anything
+after the username is ignored (`profile/foo%20bar/prompts?x=1` is `foo bar`).
+
 Pass several profiles to export each of them in one run. Each profile gets its
 own files, `--timestamp-filenames` stamps them all with the same time, and a
 profile that fails is reported without stopping the others (the run then exits
-with `1`). Duplicates are exported once.
+with `1`). The same profile given twice, in any of the forms above, is exported once.
+Two usernames that lead to the same file name (`foo` and `foo_`, or on Windows and
+macOS `foo` and `Foo`) cannot share a run's output directory: the second is reported as an error
+rather than replacing the first one's export.
 
 ```bash
 pb @acb @dreamydesigns emanema --format json
@@ -79,10 +85,12 @@ pb @a --config promptbase.toml @b           # profiles and options may alternate
   not supported.
 - **Precedence:** the file supplies defaults and anything on the command line
   overrides it. `diff_output` is repeatable, so the command line adds to the
-  file's reports rather than replacing them. When the command line sets an option
-  that excludes one from the file (`--paid-only` against `free_only`, `--verbose`
-  against `quiet`), the command line's wins. An on/off option set in the file
-  cannot be switched off from the command line; edit the file or use another.
+  file's reports rather than replacing them. `--free-only` and `--paid-only`, and
+  `--quiet` and `--verbose`, exclude each other: when the file sets one and the
+  command line the other, the command line's wins. Any other pair that cannot be
+  combined, such as `output_file` in the file and `--update-file`, is an error. An
+  on/off option set in the file cannot be switched off from the command line; edit the
+  file or use another.
 - **Encoding:** UTF-8, with or without a byte order mark (Windows Notepad adds one).
 - **Paths** in the file are relative to the directory you run `pb` from, as they
   are on the command line, not to the file.
@@ -179,6 +187,10 @@ per prompt:
 Creates clean, modern logo concepts.
 ```
 
+Markdown has the same limit as TXT: a description containing a line such as
+`## 2. Something`, a blank line, and then a line that starts with `- URL: ` and an
+address reads as another record, so the export fails its check and writes nothing.
+
 Titles and descriptions are written exactly as their author wrote them, so a Markdown catalog
 can contain raw HTML, links, and remote images (`![](https://...)`). GitHub sanitises
 these when it renders the file. A renderer that allows raw HTML or loads remote
@@ -202,10 +214,20 @@ as a formula when the file is opened in Excel, LibreOffice, or Google Sheets.
 Prompt titles and descriptions are written by whoever owns the profile, so if
 you open CSV exports of other people's profiles in a spreadsheet, add
 `--csv-safe`: such cells get a leading apostrophe, which spreadsheets display
-as plain text. Numeric columns are never changed. It is off by default so the
+as plain text. An apostrophe also goes in front of those four characters where they
+follow a `;` or a line break inside a cell, with or without spaces and quotes in
+between: Excel splits a CSV there on a system whose list separator is `;`, as in
+Turkish and most European locales, and would run what follows. A bullet line in a
+description that starts with `-` therefore gains an apostrophe in a `--csv-safe`
+file. Numeric columns are never changed. It is off by default so the
 CSV stays byte-for-byte faithful for scripts that parse it. Text that already
-starts with an apostrophe before one of those characters gets one more, so the
-escape is always reversible.
+has an apostrophe before one of those characters gets one more, so the
+escape is always reversible. In a file from 0.15.2 or earlier, which protected only the
+start of a cell, an apostrophe the author wrote between a `;` or a line break and one
+of those characters is taken for an escape and dropped when the file is read as safe.
+
+Catalogs are separated by commas. A CSV without a `title` column, such as one that
+Excel saved again with `;`, is refused when it is read back.
 
 A `--csv-safe` file also starts with a UTF-8 byte order mark (BOM), which
 Excel needs to open a UTF-8 CSV with the right encoding; Python scripts should
@@ -222,7 +244,9 @@ input, and never follows from how the new file is written:
 
 Without these flags a CSV is read verbatim, so a title that genuinely starts
 with `'=` is never misread. `--csv-safe` alone only protects the file being
-written.
+written. Always pass both when you keep a safe catalog up to date: otherwise every
+prompt with a protected cell, such as a description with `-` bullets, compares as
+changed on every run. `--update-file` warns when the file looks like a safe one.
 
 ```bash
 # refresh a safe catalog and keep it safe
@@ -394,7 +418,7 @@ pb @acb --mode text --output-file catalogs/text-prompts.csv
 
 `--compare` checks the current profile against a catalog you exported earlier
 and reports what was added, removed, or changed. It reads JSON, CSV, TXT,
-Markdown, and HTML catalogs. Records are matched by slug, falling back to title for
+Markdown, HTML, and NDJSON catalogs. Records are matched by slug, falling back to title for
 formats that do not store one.
 
 ```bash
@@ -432,8 +456,10 @@ catalogs does not record (TXT stores no price, for example) is never reported
 as changed.
 
 `--diff-output` writes the report as JSON when the path ends in `.json` and as
-Markdown otherwise, and can be repeated to write both. The JSON form is meant
-for scripts:
+Markdown otherwise, and can be repeated to write both. A report never replaces a
+catalog: a path that is also the compared catalog, the file being exported, or another
+`--diff-output` is an error (in `pb-diff`, either input or another report). The JSON
+form is meant for scripts:
 
 ```json
 {
@@ -468,6 +494,10 @@ pb @acb --mode all --update-file exports/acb_all_prompts.json
 
 `--update-file` compares with the file it rewrites, so it cannot be combined with
 `--compare`.
+
+The rewrite holds the fields this run asks for. If a JSON, NDJSON, CSV, or HTML catalog
+has [extra fields](#extra-fields) that `--extra-fields` does not name, they are dropped,
+and a warning on stderr names them.
 
 Because the rewrite replaces the whole file, `--update-file` refuses a catalog that
 holds entries which are not records (for example a `null` or a number inside a JSON
@@ -536,7 +566,7 @@ The result is the file a direct export would have written: a converted catalog
 matches an exported one byte for byte, including extra fields and bundle or
 app catalogs.
 
-- **Sources:** JSON, CSV, and HTML catalogs, which keep every field. A TXT or
+- **Sources:** JSON, CSV, HTML, and NDJSON catalogs, which keep every field. A TXT or
   Markdown catalog is refused: it lacks columns such as downloads and rating,
   and filling them in would mean inventing values. Export again from
   PromptBase instead. Converting *to* TXT or Markdown is fine; TXT keeps only a
@@ -545,8 +575,8 @@ app catalogs.
   the target format can hold them. Once a source has an extra field, every record
   must have it; a missing or empty value stops the conversion.
 - **No guessing:** a missing column, an empty number, a value of the wrong type
-  (a boolean where a number belongs), an entry that is not a record, or an
-  unreadable value stops the conversion with the record's position, and nothing
+  (a boolean where a number belongs, a list where text belongs), an entry that is not
+  a record, or an unreadable value stops the conversion with the record's position, and nothing
   is written.
 - **Safety:** it never overwrites the source, and it refuses to replace another
   existing file unless you pass `--overwrite`; the write is atomic. The result is
@@ -576,7 +606,8 @@ pb-history compare --db history.sqlite --days 7      # every profile in the file
 - **A snapshot** holds the views, sales, downloads, favorites, reviews, rating,
   price, and discount of every listing of one kind for one profile (`--item-type`
   picks prompts, bundles, or apps, which are kept apart), whatever filters a later
-  export would use. A listing is identified by its slug. It takes about 20 ms and
+  export would use. A listing is identified by its slug, and a profile by its name, so
+  a renamed profile starts a separate history. It takes about 20 ms and
   roughly 100 bytes per listing to store. `@acb`, `acb` and the profile URL are one
   profile and are recorded once per run. A profile whose listings have all gone is
   recorded as an empty snapshot, so the next report shows them as removed; one that
@@ -589,7 +620,7 @@ pb-history compare --db history.sqlite --days 7      # every profile in the file
   removed listings, and price or discount changes. `--days` takes a finite number,
   0 or more. `--format` is `markdown` (the default), `json`, or `html`, a
   self-contained page with small trend charts of the totals across every snapshot;
-  `-o` writes it to a file instead of the terminal.
+  `-o` writes it to a file instead of the terminal, but never over the history file.
 - **Alerts:** `--alert RULE` (repeatable) lists every listing that meets a rule at
   the top of the report, and the command exits with `2` when any rule fires, so a
   scheduled job can act on it (the report is still written). A rule is a counter
@@ -609,7 +640,8 @@ pb-history compare --db history.sqlite --days 7      # every profile in the file
   keeps the file in the Actions cache and puts each report on the run's summary page.
 - **Safe to keep around:** every value is stored through parameterised queries and
   every value in a report is escaped (HTML) or backslash-escaped so that a title
-  cannot become raw HTML or a link (Markdown). The file has a format version and
+  cannot become raw HTML or a link that hides its target (Markdown); a renderer may
+  still link an address that a title spells out. The file has a format version and
   its tables are checked against the expected columns, so a file that is not a
   `pb-history` file is refused and left untouched, and a newer format is refused rather than misread.
 - **Reports stay fast as the history grows:** each snapshot stores its counter totals
@@ -622,17 +654,23 @@ pb-history compare --db history.sqlite --days 7      # every profile in the file
 
 Exit codes: `0` on success, `1` for an error, such as a missing file, fewer than
 two snapshots, or a profile that could not be fetched (the others are still
-recorded), and `2` when an `--alert` rule fired.
+recorded), and `2` when an `--alert` rule fired. A [usage error](#exit-codes) exits
+with `2` as well, with a `usage:` line on stderr.
 
 ## Inspecting without writing
 
 ```bash
-pb @acb --dry-run        # fetch, filter, and validate; list planned outputs
+pb @acb --dry-run        # fetch, filter, compare, and validate; list planned outputs
 pb @acb --list-domains   # prompt counts per domain
 pb @acb --list-types     # prompt counts per PromptBase type
 pb @acb --verbose        # also print the active filters and output settings
-pb @acb --quiet          # print nothing except errors
+pb @acb --quiet          # print nothing except errors and warnings
 ```
+
+A dry run ends the way the real run would, short of a failed write. It renders and checks each catalog, and with
+`--compare` or `--update-file` it also makes the comparison, prints the report, and
+exits with `2` under `--fail-on-diff` when there are changes. It writes no file, so a
+`--diff-output` report is skipped too.
 
 ## Options
 
@@ -658,17 +696,17 @@ pb @acb --quiet          # print nothing except errors
 | `--min-rating` | none | Keep prompts rated at or above this value. |
 | `--limit` | none | Keep only the first N prompts after filtering and sorting, before `--mode` splits them. |
 | `--extra-fields` | none | Include extra fields, comma-separated or `all`: `tags`, `engine`, `nsfw`, `featured`, `updated`, `last_sale`, `unique_sales`. Not for `txt`. |
-| `--csv-safe` | off | Prefix CSV text cells starting with `=`, `+`, `-`, or `@` with `'` so spreadsheets do not run them. Needs CSV output. |
+| `--csv-safe` | off | Put `'` before `=`, `+`, `-`, or `@` at the start of a CSV text cell, or after a `;` or line break inside one, so spreadsheets do not run it. Needs CSV output. |
 | `--compare-csv-safe` | off | Read the CSV `--compare` / `--update-file` catalog as written with `--csv-safe`. Independent of `--csv-safe`. |
 | `--allow-missing-descriptions` | off | Write files even if some prompt descriptions are missing. |
 | `--timestamp-filenames` | off | Append `_YYYYMMDD_HHMMSS` to generated filenames. |
 | `--output-file` | none | Write a single catalog to this exact path. Needs `--mode all`, `text`, or `image`. The file is checked before it is written, so a failed check leaves an existing file as it was. |
 | `--overwrite` | off | Allow `--output-file` to replace an existing file. |
-| `--compare` | none | Compare against an existing JSON, CSV, TXT, Markdown, or HTML catalog. |
-| `--diff-output` | none | Also write the comparison report to this path: JSON for `.json`, Markdown otherwise. Repeatable. Needs `--compare` or `--update-file`. |
-| `--fail-on-diff` | off | Exit with code `2` when the comparison finds changes. |
-| `--update-file` | none | Compare against an existing catalog and rewrite it in place. The rewrite is atomic, so a failed write leaves the old catalog intact. Refuses (exit 1) a catalog with entries that are not records, or with TXT or Markdown text outside any record. Needs `--mode all`, `text`, or `image`. |
-| `--dry-run` | off | Fetch, filter, and validate without writing files. |
+| `--compare` | none | Compare against an existing JSON, CSV, TXT, Markdown, HTML, or NDJSON catalog. |
+| `--diff-output` | none | Also write the comparison report to this path: JSON for `.json`, Markdown otherwise. Repeatable. Needs `--compare` or `--update-file`. Must not be a catalog of the same run. |
+| `--fail-on-diff` | off | Exit with code `2` when the comparison (`--compare` or `--update-file`) finds changes. |
+| `--update-file` | none | Compare against an existing catalog and rewrite it in place. The rewrite is atomic, so a failed write leaves the old catalog intact. Refuses (exit 1) a catalog with entries that are not records or have neither a title nor a slug, a CSV without a `title` column, or TXT or Markdown text outside any record. Warns when it drops extra fields. Needs `--mode all`, `text`, or `image`. |
+| `--dry-run` | off | Fetch, filter, compare, and validate as a real run would, without writing any file, a `--diff-output` report included. |
 | `--list-domains` | off | Print domain counts after filters, then exit. |
 | `--list-types` | off | Print PromptBase type counts after filters, then exit. |
 | `--quiet` | off | Suppress normal output. Cannot be combined with `--verbose`. |
@@ -684,13 +722,22 @@ The web UI command, `pb-web` (`promptbase-export-web`), is described in
 | Code | Meaning |
 | --- | --- |
 | `0` | Success, including a comparison that found no differences. |
-| `1` | Error (for a multi-profile run: in any of the profiles): invalid options, profile not found, no matching prompts, missing descriptions (without `--allow-missing-descriptions`), a network failure, or a write/validation failure. |
-| `2` | `--fail-on-diff` was set and the comparison found added, removed, or changed prompts. |
+| `1` | Error (for a multi-profile run: in any of the profiles): an option value or combination the exporter refuses, a problem in the `--config` file, profile not found, no matching prompts, missing descriptions (without `--allow-missing-descriptions`), a network failure, or a write/validation failure. |
+| `2` | `--fail-on-diff` was set and the comparison found added, removed, or changed prompts. Also a usage error on the command line, see below. |
 
-Codes `1` and `2` never overlap: an operational failure is never reported as
-drift, so a pipeline can treat `2` as "catalog changed" with confidence. The
-GitHub Action exposes this through its `fail-on-diff` input and its
-`exit-code` and `has-changes` outputs. `pb-diff` uses the same codes.
+A usage error is one the argument parser finds: an unknown option, a missing value or
+argument, a value of the wrong type or outside its choices, or two options that exclude
+each other. The run stops before anything is fetched, prints a `usage:` line on stderr,
+and writes no diff report. Values the exporter checks itself, such as `--limit 0`, exit
+with `1`, as does every failure after that (network, catalog, or write), so once a
+command line is known to be valid, `2` means that the catalog changed.
+
+A pipeline whose options vary can tell the two apart by the `--diff-output` report: it is
+written only after a comparison, so delete an old one first, then read `2` without a
+report as a usage error. (A dry run never writes a report; there, look for the `usage:`
+line.) The GitHub Action exposes the result through its `fail-on-diff` input and its
+`exit-code` and `has-changes` outputs, and sets `has-changes` only when a report was
+written. `pb-diff` uses the same codes.
 
 ## Validation and safety checks
 

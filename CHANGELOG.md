@@ -9,6 +9,66 @@ All notable changes to this project will be documented in this file.
 - Docs: the README says that Python 3.10, past its end of life since October 2026, still
   works until a future minor release, and that a catalog is checked before it is written.
   The workflow examples in `docs/github-action.md` pin the current action releases.
+- `--dry-run` now makes the comparison and the read-back check of a real run: with `--compare`
+  or `--update-file` it prints the report and exits with `2` under `--fail-on-diff`, and it
+  fails where the real run would. It still writes nothing, a `--diff-output` report included.
+- `--update-file` warns when the catalog has extra fields that `--extra-fields` does not name,
+  since the rewrite drops them.
+- A profile is read the same way in every form: percent-encoded URLs are decoded,
+  `/profile/acb`, `profile/acb?x=1` and `profile/acb/prompts` work, and one profile given in
+  several forms is exported once.
+- Docs: `docs/cli.md` and `docs/github-action.md` say that a usage error also exits with `2`,
+  and how to tell it from a changed catalog.
+- `--csv-safe` also protects a `=`, `+`, `-`, or `@` that follows a `;` or a line break inside
+  a cell. Excel splits a CSV there where the system's list separator is `;`, so such text
+  could still run as a formula. Bullet lines that start with `-` gain an apostrophe in a safe
+  CSV; reading it back as safe restores them. **If you keep a safe catalog up to date, pass
+  `--compare-csv-safe` (Action: `compare-csv-safe`) too**: without it, prompts with such
+  lines now compare as changed on every run, and `--update-file` warns about it.
+- A CSV without a `title` column (another program's file, or a catalog Excel saved with `;`)
+  is refused by `--compare`, `--update-file`, and `pb-diff` instead of comparing as unchanged
+  or being overwritten. `--update-file` also refuses JSON, NDJSON, and HTML records with
+  neither a title nor a slug.
+- `pb-convert` stops at text or tags of the wrong type instead of converting them to text or
+  dropping them.
+- Comparing catalogs is about twice as fast or better and uses less than half the memory when
+  listings have their own slugs.
+- Bare `https://` and `www.` addresses in titles are escaped in Markdown reports.
+
+### Fixed
+
+- `--diff-output` can no longer replace a catalog: a path that is also the compared, updated,
+  or exported file, an input of `pb-diff`, or another report is refused.
+- An error PromptBase reports inside a successful response is retried or reported. It used to
+  be skipped, which could leave a catalog short and make `--update-file` remove prompts.
+- More network failures (no route to host, malformed HTTP) and out-of-range numbers are
+  reported as errors instead of a traceback that stopped the remaining profiles.
+- A broken character (a lone surrogate) in a listing no longer crashes `pb-history` or shows
+  up as a change on every `--update-file` run.
+- A listing title can no longer form a GitHub Actions `##[command]` in the log, nor a listed
+  type or domain a `::command`.
+- Two usernames that lead to the same file name (`foo` and `foo_`) no longer overwrite each
+  other's export in one run; the second is an error.
+- `--diff-output .` is an error instead of a traceback, "Use --overwrite" is suggested only
+  when the output file itself exists, and a failed check before writing says "found N" instead
+  of "wrote N".
+- `pb-convert` reports a missing `title`, `description`, or `slug` column instead of writing
+  an empty value and a URL without a slug.
+- `pb-history report` and `compare` refuse to write their output over the `--db` file.
+- `pb-history` shows a rating change without floating-point noise (`+0.05`, not
+  `+0.04999999999999982`), and rounds the oldest snapshot's age down in the "no snapshot is N
+  days older" error.
+- A counter too large for the history file is an error for that profile only; the other
+  profiles are still recorded.
+- A TXT export whose description would run into the next record is refused instead of being
+  written and reported as changed on every later run.
+- `pb-diff` and `--compare` no longer lose the first record of a TXT catalog saved with a
+  byte order mark, or read an extra Markdown record from a description that holds `- URL:`
+  without a space.
+- A diff report shows a cleared price as `(empty)`.
+- On Windows, a failed write over a read-only file no longer leaves a hidden `.tmp` file
+  behind.
+- Docs: `pb-convert` reads NDJSON too, and a renamed profile starts a separate history.
 
 ## 0.15.2 - 2026-11-02
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import csv
 import html
 import io
@@ -7,6 +8,8 @@ import json
 import os
 import re
 import shutil
+import stat
+import sys
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
@@ -75,6 +78,11 @@ _NDJSON_LINE_BREAKS = {
 # Spreadsheet apps evaluate a cell that starts with one of these as a formula
 # (CSV/formula injection). --csv-safe prefixes such text cells with "'".
 CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+# Where the system's list separator is ";", Excel splits our comma CSV on ";" and at the
+# line breaks inside a quoted cell, so a cell can also start after one of those, past any
+# space or quote. The formula character is optional only to keep the match linear: a run
+# that leads to none is consumed once instead of being retried from each of its characters.
+_CSV_INNER_CELL_START = re.compile(r"""([;\r\n][\s"']*)([=+\-@])?""")
 # A --csv-safe CSV starts with a UTF-8 byte order mark so Excel, the target of
 # that mode, opens it as UTF-8. It is not a safe-mode marker: any tool may save
 # a CSV with a BOM, so readers strip it from every CSV and learn about safe
@@ -250,7 +258,8 @@ def _markdown_extra_lines(record: PromptRecord, extra_fields: Sequence[str]) -> 
     return lines
 
 
-_MARKDOWN_SPECIAL = re.compile(r"([\\`*_\[\]<>&|~!#])")
+# The last two are where GitHub would start a link from bare text: "://" and "www.".
+_MARKDOWN_SPECIAL = re.compile(r"([\\`*_\[\]<>&|~!#]|:(?=//)|(?<=\bwww)\.)", re.IGNORECASE)
 
 
 def escape_markdown(text: object) -> str:
@@ -259,7 +268,9 @@ def escape_markdown(text: object) -> str:
     Whitespace, newlines included, collapses to single spaces, so a title cannot
     start a heading or a new block. Backslash-escaping ``<`` and ``&`` keeps it from
     becoming raw HTML (``<!--`` would hide everything after it on GitHub), and the
-    brackets keep it from becoming a link, in renderers that allow either.
+    brackets keep it from becoming a link, in renderers that allow either. A bare web
+    address is escaped too, but a renderer may still link it, and GitHub links an e-mail
+    address or a mention however it is escaped; such a link shows its real target.
     """
     return _MARKDOWN_SPECIAL.sub(r"\\\1", printable(text))
 
@@ -284,11 +295,17 @@ csv.field_size_limit(max(csv.field_size_limit(), 2**31 - 1))
 def csv_rows(text: str) -> Iterator[dict[str, str]]:
     """The rows of a CSV catalog, without a leading BOM (Excel adds one).
 
-    A malformed file raises ValueError, as every other catalog reader does.
+    A malformed file raises ValueError, as every other catalog reader does, and so does
+    one without a ``title`` column, which every version of the exporter has written.
     """
     # Without the BOM stripped, the first column name would read as "\ufefftitle".
     reader = csv.DictReader(io.StringIO(text.removeprefix(UTF8_BOM)))
     try:
+        if reader.fieldnames and "title" not in reader.fieldnames:
+            raise ValueError(
+                "the CSV header has no title column, so this is not a PromptBase catalog, "
+                "or it was saved with a separator other than a comma"
+            )
         for row in reader:
             if None in row:
                 # DictReader files the surplus of a row longer than the header
@@ -474,14 +491,22 @@ def _csv_list_cell(values: Sequence[object]) -> str:
 
 
 def csv_escape_formula(value: object) -> object:
-    """Prefix a text cell that a spreadsheet would run as a formula with ``'``.
+    """Neutralise what a spreadsheet would run as a formula in a text cell with ``'``.
+
+    The apostrophe goes in front of the cell, and in front of a formula character that
+    follows a ``;`` or a line break inside it.
 
     Only strings are touched: numeric cells such as prices are written by the
     exporter itself and cannot carry a formula. A value that already starts
     with apostrophes before a formula character gets one more, so the escape
     stays reversible for text that genuinely begins with ``'=``.
     """
-    if isinstance(value, str) and value.lstrip("'").startswith(CSV_FORMULA_PREFIXES):
+    if not isinstance(value, str):
+        return value
+    value = _CSV_INNER_CELL_START.sub(
+        lambda match: f"{match[1]}'{match[2]}" if match[2] else match[0], value
+    )
+    if value.lstrip("'").startswith(CSV_FORMULA_PREFIXES):
         return "'" + value
     return value
 
@@ -489,8 +514,10 @@ def csv_escape_formula(value: object) -> object:
 def csv_unescape_formula(value: str) -> str:
     """Reverse :func:`csv_escape_formula` for a value known to be escaped."""
     if value.startswith("'") and value.lstrip("'").startswith(CSV_FORMULA_PREFIXES):
-        return value[1:]
-    return value
+        value = value[1:]
+    return _CSV_INNER_CELL_START.sub(
+        lambda match: match[1].removesuffix("'") + match[2] if match[2] else match[0], value
+    )
 
 
 _HTML_STYLE = """
@@ -799,6 +826,24 @@ def _storable(content: str) -> str:
     return _SURROGATE.sub("\ufffd", content)
 
 
+def same_file(first: Path, second: Path) -> bool:
+    """Whether two paths name one file, by a link or another spelling too.
+
+    Neither has to exist yet. Where one does not, letter case is ignored on Windows and
+    macOS, whose volumes ignore it unless set up otherwise.
+    """
+    try:
+        return first.samefile(second)
+    except (OSError, ValueError):
+        return _path_key(first) == _path_key(second)
+
+
+def _path_key(path: Path) -> str:
+    key = os.path.normcase(os.path.abspath(path))
+    # normcase() changes nothing on macOS.
+    return key.casefold() if sys.platform == "darwin" else key
+
+
 def _atomic_write_text(path: Path, content: str) -> None:
     _atomic_write_bytes(path, _encoded(content))
 
@@ -825,7 +870,12 @@ def _atomic_write_bytes(path: Path, data: bytes) -> None:
             shutil.copymode(path, temp_path)
         os.replace(temp_path, path)
     except BaseException:
-        temp_path.unlink(missing_ok=True)
+        # A read-only target makes the swap fail on Windows, and copymode has by then
+        # made the temp file read-only too, which Windows refuses to delete.
+        with contextlib.suppress(OSError):
+            temp_path.chmod(stat.S_IWRITE)
+        with contextlib.suppress(OSError):
+            temp_path.unlink()
         raise
 
 
@@ -846,19 +896,25 @@ def infer_format_from_path(path: Path) -> str:
     raise ValueError(f"Cannot infer export format from extension: {path.suffix}")
 
 
-# The TXT record layout, defined once: the writer counts records with parse_txt_catalog and
-# the diff reader (diffing.load_catalog) parses with it, so the two always agree.
-# Limitation: TXT has no way to escape a description. A description holding a line such
-# as "2." then "Title: x" then "Description:" reads as an extra record, so the count is
-# too high and post-write validation rejects the export. A description whose tail is a
-# line "9." then "Title: z" is cut short instead: the reader drops that tail, and
-# count_records_in_text refuses the text the reader leaves over. Fixing either needs an
-# escape in the TXT format itself, which would change every TXT file.
+# The TXT record layout, defined once: the check before a write counts records with
+# scan_txt_catalog and the diff reader (diffing.load_catalog) parses with it, so the two
+# always agree.
+# Limitation: TXT has no way to escape a description, and that check refuses the export
+# instead. A description holding a line such as "2." then "Title: x" then "Description:"
+# reads as an extra record, so the count is too high. One whose tail is a line "9." then
+# "Title: z" is cut short: in the last record the reader drops that tail, and in any other
+# its title runs on into the next record. count_records_in_text refuses both. Fixing this
+# needs an escape in the TXT format itself, which would change every TXT file.
 # The gap after "Title:" is spaces and tabs only: with \s* a blank title ("Title: " followed
 # by "Description:") let the lazy title run on into the next record.
 _TXT_HEADER = re.compile(r"(?m)^\d+\.\s*\nTitle:[ \t]*(?P<title>(?s:.*?))\nDescription:\n")
 # Where a description ends: the start of anything that looks like the next record.
 _TXT_BOUNDARY = re.compile(r"(?m)^\d+\.\s*\nTitle:")
+
+# Where a Markdown record starts: a "## N." heading whose next line block opens the
+# metadata, so a bare "## N." line inside a description is not one. Shared with the diff
+# reader for the same reason as the TXT layout.
+MARKDOWN_RECORD_START = re.compile(r"(?m)^## \d+\. (?=.*\n\n- URL: )")
 
 
 def parse_txt_catalog(text: str) -> list[dict[str, str]]:
@@ -912,6 +968,14 @@ def count_rendered_records(content: str, export_format: str) -> int:
     return count_records_in_text(as_read, export_format)
 
 
+def _unreadable_txt_line(text: str, offset: int) -> ValueError:
+    line = text.count("\n", 0, offset) + 1
+    return ValueError(
+        f"line {line} is not read back as part of a record "
+        "(TXT cannot hold a line of a number and a period followed by a Title: line)"
+    )
+
+
 def count_records_in_text(text: str, export_format: str) -> int:
     """How many records a rendered catalog holds, read back the way a loader would."""
     if export_format == "txt":
@@ -921,19 +985,15 @@ def count_records_in_text(text: str, export_format: str) -> int:
             # that lost a description's tail. A description can hold such a line; TXT
             # cannot quote it, so the export must fail here rather than be written.
             offset, stray = skipped[0]
-            start = offset + len(stray) - len(stray.lstrip())
-            line = text.count("\n", 0, start) + 1
-            raise ValueError(
-                f"line {line} is not read back as part of a record "
-                "(TXT cannot hold a line of a number and a period followed by a Title: line)"
-            )
+            raise _unreadable_txt_line(text, offset + len(stray) - len(stray.lstrip()))
+        for record in records:
+            # The writer puts every title on one line, so this one began in a description
+            # and swallowed the start of the next record, leaving the count right.
+            if "\n" in record["title"]:
+                raise _unreadable_txt_line(text, text.index(record["title"]))
         return len(records)
     if export_format == "markdown":
-        # Only count headings that begin a real record (heading followed by a
-        # blank line and the metadata block). A bare "## N." line inside a
-        # description must not inflate the count, mirroring how the diff parser
-        # in diffing._parse_markdown_catalog splits records.
-        return len(re.findall(r"^## \d+\. .*\n\n- URL: ", text, flags=re.MULTILINE))
+        return len(MARKDOWN_RECORD_START.findall(text))
     if export_format == "json":
         return len(json.loads(text))
     if export_format == "csv":

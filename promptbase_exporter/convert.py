@@ -21,6 +21,7 @@ from .formatting import (
     count_records_in_text,
     format_records,
     infer_format_from_path,
+    same_file,
     write_rendered,
 )
 from .models import EXTRA_FIELDS, ITEM_TYPES, PromptRecord
@@ -64,11 +65,11 @@ def record_from_dict(data: Mapping[str, Any]) -> PromptRecord:
     if missing:
         raise ValueError(f"catalog has no {', '.join(missing)} column(s)")
     return PromptRecord(
-        title=_text(data["title"]),
-        description=_text(data["description"]),
-        slug=_text(data["slug"]),
-        prompt_type=_text(data["type"]),
-        domain=_text(data["domain"]).lower(),
+        title=_text(data, "title"),
+        description=_text(data, "description"),
+        slug=_text(data, "slug"),
+        prompt_type=_text(data, "type"),
+        domain=_text(data, "domain").lower(),
         created=_required_int(data, "created"),
         price=_required_float(data, "price"),
         discount=_required_float(data, "discount"),
@@ -79,7 +80,7 @@ def record_from_dict(data: Mapping[str, Any]) -> PromptRecord:
         rating=_required_float(data, "rating"),
         reviews=_required_int(data, "reviews"),
         tags=_tags(data.get("tags")),
-        engine=_text(data.get("engine")),
+        engine=_text(data, "engine"),
         nsfw=_flag(data, "nsfw"),
         featured=_flag(data, "featured"),
         updated=_optional_int(data, "updated"),
@@ -112,9 +113,9 @@ def convert_catalog(
         raise ValueError(
             f"cannot convert a {source.suffix or 'extensionless'} catalog: it does not keep "
             "every field, so the missing values would have to be invented. Convert a JSON, "
-            "CSV, or HTML catalog, or export again from PromptBase"
+            "CSV, HTML, or NDJSON catalog, or export again from PromptBase"
         )
-    if destination.resolve() == source.resolve():
+    if same_file(source, destination):
         raise ValueError("the output file is the source file; choose another --output-file")
     rows = load_catalog(source, csv_safe=from_csv_safe, strict=True)
     if not rows:
@@ -146,7 +147,7 @@ def convert_catalog(
     written = count_records_in_text(_storable(content), export_format)
     if written != len(records):
         raise ValueError(
-            f"validation failed for {destination}: expected {len(records)}, wrote {written}"
+            f"validation failed for {destination}: expected {len(records)}, found {written}"
         )
     write_rendered(destination, content, overwrite=overwrite)
     return written
@@ -176,7 +177,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="promptbase-convert",
         description=(
             "Rewrite a saved PromptBase catalog in another format without fetching "
-            "anything. Reads JSON, CSV, and HTML catalogs, which keep every field."
+            "anything. Reads JSON, CSV, HTML, and NDJSON catalogs, which keep every field."
         ),
     )
     parser.add_argument("source", type=Path, help="The catalog to convert.")
@@ -254,8 +255,13 @@ def main(
     return EXIT_SUCCESS
 
 
-def _text(value: Any) -> str:
-    return "" if value is None else str(value).strip()
+def _text(data: Mapping[str, Any], column: str) -> str:
+    value = data.get(column)
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError(f"{column} is not text: {value!r}")
+    return value.strip()
 
 
 def _as_int(value: Any) -> int:
@@ -322,12 +328,14 @@ def _flag(data: Mapping[str, Any], column: str) -> bool:
 
 
 def _tags(value: Any) -> tuple[str, ...]:
-    if isinstance(value, (list, tuple)):
-        items = [str(tag).strip() for tag in value]
-    elif isinstance(value, str):
-        items = _split_tag_cell(value)
-    else:
+    if value is None:
         return ()
+    if isinstance(value, str):
+        items = _split_tag_cell(value)
+    elif isinstance(value, (list, tuple)) and all(isinstance(tag, str) for tag in value):
+        items = [tag.strip() for tag in value]
+    else:
+        raise ValueError(f"tags is not a list of text: {value!r}")
     return tuple(tag for tag in items if tag)
 
 

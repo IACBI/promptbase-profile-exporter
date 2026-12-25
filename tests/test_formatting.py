@@ -2,6 +2,8 @@ import csv
 import io
 import json
 import os
+import random
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -928,6 +930,119 @@ class TxtScanTests(unittest.TestCase):
             with self.subTest(count=len(item)):
                 _, skipped = scan_txt_catalog(format_records(item, "txt"))
                 self.assertEqual(skipped, [])
+
+
+class TxtRunOnTitleTests(unittest.TestCase):
+    """A description's own numbered Title: line that runs into the next record."""
+
+    DESCRIPTION = "Use this layout:\n2.\nTitle: your title"
+
+    def _content(self, *descriptions):
+        return format_records(
+            [PromptRecord(f"T{n}", text, f"t{n}", "gpt", "text", 9 - n, 1.0)
+             for n, text in enumerate(descriptions)],
+            "txt",
+        )
+
+    def test_a_title_that_swallows_the_next_record_fails_the_check(self):
+        content = self._content(self.DESCRIPTION, "second")
+        # The count alone is right, but the second record is read back wrong.
+        self.assertEqual(len(parse_txt_catalog(content)), 2)
+        with self.assertRaisesRegex(ValueError, "line 6 .*Title: line"):
+            count_rendered_records(content, "txt")
+
+    def test_ordinary_descriptions_still_pass(self):
+        content = self._content("1.\nFirst step\n2.\nSecond", "Title: not a record", "")
+        self.assertEqual(count_rendered_records(content, "txt"), 3)
+
+
+class CsvSafeSeparatorTests(unittest.TestCase):
+    """Where the list separator is ";", Excel splits our comma CSV on ";" and at the line
+    breaks inside a quoted cell, so a formula after either is as live as one at the start."""
+
+    ALPHABET = "=+-@;,\"' \t\n\r\u00a0x1"
+
+    def _cells(self, records, **options):
+        """Every cell a spreadsheet sees, whichever of the two separators it uses."""
+        text = format_records_as_csv(records, **options).removeprefix(UTF8_BOM)
+        for delimiter in ",;":
+            for row in csv.reader(io.StringIO(text, newline=""), delimiter=delimiter):
+                yield from row
+
+    def _live(self, records, **options):
+        return [
+            cell for cell in self._cells(records, **options)
+            if cell.strip().startswith(("=", "+", "-", "@"))
+        ]
+
+    def test_a_formula_after_a_semicolon_or_a_line_break_is_neutralised(self):
+        for text in ("Great prompt;=1+1;end", "a\n=1+1", "a\r+1", "a\r\n@x", 'a; "=1+1',
+                     "a;'=1", "a;;-1"):
+            with self.subTest(text=text):
+                plain = [hostile_record("T", text, slug="s")]
+                self.assertEqual(self._live(plain, safe=True), [])
+                self.assertEqual(csv_unescape_formula(str(csv_escape_formula(text))), text)
+        self.assertEqual(csv_escape_formula("p;=1+1;end"), "p;'=1+1;end")
+        self.assertEqual(csv_escape_formula("List:\n- item"), "List:\n'- item")
+
+    def test_formula_characters_elsewhere_are_untouched(self):
+        for text in ("a = b", "x;y=1", "a\nb - c", "5 - 3; done", "mail@example.com"):
+            self.assertEqual(csv_escape_formula(text), text)
+
+    def test_random_text_is_never_live_and_always_reads_back(self):
+        rng = random.Random(20261225)
+        for _ in range(4_000):
+            text = "".join(rng.choice(self.ALPHABET) for _ in range(rng.randint(0, 14)))
+            escaped = str(csv_escape_formula(text))
+            self.assertEqual(csv_unescape_formula(escaped), text, repr(text))
+            # The exporter strips the text it is given, so a cell never starts with a space.
+            item = hostile_record(text.strip(), text.strip()[::-1].strip(), slug="s")
+            self.assertEqual(self._live([item, item], safe=True), [], repr(text))
+
+    def test_a_protected_csv_of_an_earlier_version_reads_the_same(self):
+        # It escaped only the first character of a cell.
+        for old_cell, text in (("List:\n- item\n- item", "List:\n- item\n- item"),
+                               ("'=1;=2", "=1;=2"), ("it's; 'fine'", "it's; 'fine'")):
+            self.assertEqual(csv_unescape_formula(old_cell), text)
+
+    def test_long_runs_take_linear_time(self):
+        started = time.perf_counter()
+        for run in ("\n", ";", "\n ", "; '", "' "):
+            text = "x;" + run * 100_000 + "x"
+            self.assertEqual(csv_unescape_formula(str(csv_escape_formula(text))), text)
+        self.assertLess(time.perf_counter() - started, 5)  # quadratic takes minutes
+
+
+class EscapeMarkdownAddressTests(unittest.TestCase):
+    def test_bare_addresses_are_escaped_where_github_would_link_them(self):
+        self.assertEqual(
+            escape_markdown("Go to https://a.example/x or WWW.b.example now"),
+            r"Go to https\://a.example/x or WWW\.b.example now",
+        )
+
+    def test_other_colons_and_dots_stay_readable(self):
+        self.assertEqual(escape_markdown("Ratio 3:2, v1.5 e.g. a://"), r"Ratio 3:2, v1.5 e.g. a\://")
+
+
+class ReadOnlyTargetTests(unittest.TestCase):
+    def test_a_failed_swap_over_a_read_only_file_leaves_no_temp_file(self):
+        # On Windows the swap fails for a read-only target, and the temp file, which had
+        # taken over its mode, could then not be deleted either.
+        with TemporaryDirectory() as directory:
+            output_path = Path(directory) / "catalog.json"
+            output_path.write_text("[]\n", encoding="utf-8")
+            output_path.chmod(0o444)
+            try:
+                with patch("promptbase_exporter.formatting.os.replace",
+                           side_effect=PermissionError("denied")), \
+                        self.assertRaisesRegex(PermissionError, "denied"):
+                    write_export_to_path(
+                        output_path, [record("Text One", "text", 1)], "json", overwrite=True
+                    )
+                self.assertEqual(os.listdir(directory), ["catalog.json"])
+            finally:
+                for leftover in Path(directory).iterdir():
+                    leftover.chmod(0o666)
 
 
 if __name__ == "__main__":
