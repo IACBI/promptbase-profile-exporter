@@ -205,5 +205,35 @@ class PagingTests(unittest.TestCase):
         self.assertEqual(len(script.requests), 2)
 
 
+class ErrorRowTests(unittest.TestCase):
+    """Firestore can report a failure as a row of an HTTP 200 response."""
+
+    ERROR = {"error": {"code": 503, "message": "backend unavailable", "status": "UNAVAILABLE"}}
+
+    def test_a_transient_error_row_is_retried(self):
+        with FakeFirestore(Script(reply([document(1), self.ERROR]),
+                                  reply([document(1), document(2)]))) as script:
+            self.assertEqual([doc["slug"] for doc in query()], ["s1", "s2"])
+        self.assertEqual(len(script.requests), 2)
+
+    def test_an_error_row_is_never_a_short_catalog(self):
+        with FakeFirestore(Script(reply([document(1), self.ERROR]))) as script, \
+                self.assertRaisesRegex(PromptBaseError, "503.*backend unavailable"):
+            query()
+        self.assertEqual(len(script.requests), client.MAX_RETRIES)
+
+    def test_a_permanent_error_row_is_not_retried(self):
+        for error in ({"code": 400, "message": "bad query"}, {"code": [503]}, "odd", None):
+            with self.subTest(error=error), \
+                    FakeFirestore(Script(reply([{"error": error}]))) as script, \
+                    self.assertRaises(PromptBaseError):
+                query()
+            self.assertEqual(len(script.requests), 1)
+
+    def test_a_row_with_only_a_read_time_is_still_skipped(self):
+        with FakeFirestore(Script(reply([{"readTime": "2026-01-01T00:00:00Z"}]))):
+            self.assertEqual(query(), [])
+
+
 if __name__ == "__main__":
     unittest.main()
