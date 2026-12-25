@@ -819,6 +819,14 @@ def _storable(content: str) -> str:
     return _SURROGATE.sub("\ufffd", content)
 
 
+def same_file(first: Path, second: Path) -> bool:
+    """Whether both paths lead to one existing file, by a link or another spelling too."""
+    try:
+        return first.samefile(second)
+    except OSError:
+        return False
+
+
 def _atomic_write_text(path: Path, content: str) -> None:
     _atomic_write_bytes(path, _encoded(content))
 

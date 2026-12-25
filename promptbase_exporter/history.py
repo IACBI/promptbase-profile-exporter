@@ -26,7 +26,7 @@ from typing import Any
 from . import __version__
 from .client import PromptBaseError, fetch_prompts, parse_profile_input
 from .console import make_output_safe, printable
-from .formatting import escape_html
+from .formatting import escape_html, same_file
 from .formatting import escape_markdown as _cell
 from .models import ITEM_TYPE_PLURALS, ITEM_TYPES, PromptRecord
 
@@ -274,7 +274,11 @@ def record_snapshot(
     item_type: str,
     taken_at: datetime | None = None,
 ) -> Snapshot:
-    """Store ``records`` as one snapshot of ``profile``'s ``item_type`` listings."""
+    """Store ``records`` as one snapshot of ``profile``'s ``item_type`` listings.
+
+    Raises HistoryError, and stores nothing, if a counter or a total of one is beyond
+    SQLite's 64-bit integers.
+    """
     moment = (taken_at or datetime.now(timezone.utc)).astimezone(timezone.utc)
     rows = [
         (record.slug, record.title, record.price, record.discount, record.views, record.sales,
@@ -283,19 +287,23 @@ def record_snapshot(
     ]
     # Kept beside the snapshot so a trend chart never has to read every observation.
     totals = [sum(getattr(record, counter) for record in records) for counter in COUNTERS]
-    with connection:
-        cursor = connection.execute(
-            "INSERT INTO snapshots (taken_at, profile, item_type, record_count, "
-            "views_total, sales_total, downloads_total, favorites_total, reviews_total) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (moment.isoformat(timespec="seconds"), profile, item_type, len(rows), *totals),
-        )
-        snapshot_id = int(cursor.lastrowid or 0)
-        connection.executemany(
-            "INSERT INTO observations (snapshot_id, slug, title, price, discount, views, sales, "
-            "downloads, favorites, rating, reviews) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            [(snapshot_id, *row) for row in rows],
-        )
+    try:
+        with connection:
+            cursor = connection.execute(
+                "INSERT INTO snapshots (taken_at, profile, item_type, record_count, "
+                "views_total, sales_total, downloads_total, favorites_total, reviews_total) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (moment.isoformat(timespec="seconds"), profile, item_type, len(rows), *totals),
+            )
+            snapshot_id = int(cursor.lastrowid or 0)
+            connection.executemany(
+                "INSERT INTO observations (snapshot_id, slug, title, price, discount, views, "
+                "sales, downloads, favorites, rating, reviews) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [(snapshot_id, *row) for row in rows],
+            )
+    except OverflowError:
+        raise HistoryError(f"@{profile}: a counter is too large to store") from None
     return Snapshot(snapshot_id, moment.replace(microsecond=0), profile, item_type, len(rows))
 
 
@@ -414,7 +422,8 @@ def choose_baseline(
             raise HistoryError(f"--days {days:g} is out of range") from exc
         candidates = [snap for snap in earlier if snap.taken_at <= cutoff]
         if not candidates:
-            oldest = (latest.taken_at - earlier[0].taken_at).total_seconds() / 86400
+            # Rounded down to a tenth of a day: 6.97 shown as 7.0 would contradict --days 7.
+            oldest = (latest.taken_at - earlier[0].taken_at).total_seconds() // 8640 / 10
             raise NotEnoughHistory(
                 f"no snapshot is {days:g} days older than the latest; "
                 f"the oldest is {oldest:.1f} days older"
@@ -745,6 +754,9 @@ def _number(value: float) -> str:
 
 def _delta(before: float, after: float) -> str:
     change = after - before
+    if math.isfinite(change):
+        # Subtracted as written, or 4.5 to 4.55 would show +0.04999999999999982.
+        change = float(Decimal(repr(after)) - Decimal(repr(before)))
     if change == 0:
         return "0"
     return ("+" if change > 0 else "-") + _number(abs(change))
@@ -1078,7 +1090,12 @@ def _snapshot_command(args: argparse.Namespace) -> int:
                       f"@{profile.username}", file=sys.stderr)
                 failed = True
                 continue
-            snapshot = record_snapshot(connection, profile.username, records, args.item_type)
+            try:
+                snapshot = record_snapshot(connection, profile.username, records, args.item_type)
+            except HistoryError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                failed = True
+                continue
             if not args.quiet:
                 print(f"Recorded snapshot {snapshot.id}: {snapshot.record_count} "
                       f"{ITEM_TYPE_PLURALS[args.item_type]} for @{snapshot.profile} "
@@ -1111,6 +1128,12 @@ def _select(connection: sqlite3.Connection, args: argparse.Namespace) -> list[Sn
     return snapshots
 
 
+def _refuse_history_as_output(args: argparse.Namespace) -> None:
+    # Snapshots cannot be fetched again, so a report must never replace them.
+    if args.output and same_file(args.db, args.output):
+        raise HistoryError("the output file is the history file; choose another --output")
+
+
 def _write_output(text: str, output: Path | None, what: str) -> None:
     """Write ``text`` to ``output`` (announcing it) or to stdout when no path was given."""
     if output:
@@ -1122,6 +1145,7 @@ def _write_output(text: str, output: Path | None, what: str) -> None:
 
 
 def _report_command(args: argparse.Namespace) -> int:
+    _refuse_history_as_output(args)
     connection = connect(args.db, create=False)
     try:
         snapshots = _select(connection, args)
@@ -1143,6 +1167,7 @@ def _report_command(args: argparse.Namespace) -> int:
 
 
 def _compare_command(args: argparse.Namespace) -> int:
+    _refuse_history_as_output(args)
     connection = connect(args.db, create=False)
     try:
         summaries = summarize(connection, args.item_type, args.profiles, days=args.days)

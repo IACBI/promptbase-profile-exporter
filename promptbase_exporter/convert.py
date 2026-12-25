@@ -21,6 +21,7 @@ from .formatting import (
     count_records_in_text,
     format_records,
     infer_format_from_path,
+    same_file,
     write_rendered,
 )
 from .models import EXTRA_FIELDS, ITEM_TYPES, PromptRecord
@@ -114,7 +115,7 @@ def convert_catalog(
             "every field, so the missing values would have to be invented. Convert a JSON, "
             "CSV, or HTML catalog, or export again from PromptBase"
         )
-    if destination.resolve() == source.resolve():
+    if same_file(source, destination):
         raise ValueError("the output file is the source file; choose another --output-file")
     rows = load_catalog(source, csv_safe=from_csv_safe, strict=True)
     if not rows:

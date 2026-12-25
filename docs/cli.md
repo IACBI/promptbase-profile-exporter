@@ -581,7 +581,8 @@ pb-history compare --db history.sqlite --days 7      # every profile in the file
 - **A snapshot** holds the views, sales, downloads, favorites, reviews, rating,
   price, and discount of every listing of one kind for one profile (`--item-type`
   picks prompts, bundles, or apps, which are kept apart), whatever filters a later
-  export would use. A listing is identified by its slug. It takes about 20 ms and
+  export would use. A listing is identified by its slug, and a profile by its name, so
+  a renamed profile starts a separate history. It takes about 20 ms and
   roughly 100 bytes per listing to store. `@acb`, `acb` and the profile URL are one
   profile and are recorded once per run. A profile whose listings have all gone is
   recorded as an empty snapshot, so the next report shows them as removed; one that
@@ -594,7 +595,7 @@ pb-history compare --db history.sqlite --days 7      # every profile in the file
   removed listings, and price or discount changes. `--days` takes a finite number,
   0 or more. `--format` is `markdown` (the default), `json`, or `html`, a
   self-contained page with small trend charts of the totals across every snapshot;
-  `-o` writes it to a file instead of the terminal.
+  `-o` writes it to a file instead of the terminal, but never over the history file.
 - **Alerts:** `--alert RULE` (repeatable) lists every listing that meets a rule at
   the top of the report, and the command exits with `2` when any rule fires, so a
   scheduled job can act on it (the report is still written). A rule is a counter
