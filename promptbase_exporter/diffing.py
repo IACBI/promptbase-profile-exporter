@@ -349,11 +349,13 @@ class _Unpaired:
     """Previous records still unpaired, bucketed so a lookup never scans what is paired.
 
     ``_by_group`` holds, per group (a slug, or a title), the indices of its records per
-    class, in previous-catalog order. ``_by_content`` holds the same indices again under
-    the group, the class and the normalised title and description, because an unchanged
-    match must share that content: an exact lookup searches one bucket, not the group.
+    class, in previous-catalog order. An exact lookup in a class of several records
+    searches only those that share the record's normalised title and description, since an
+    unchanged match must: ``_by_content`` holds that index, built for a class when it is
+    first needed. Normalising every description is most of the work of a comparison, and a
+    slug is nearly always unique, so a class of one record is compared directly instead.
     A paired index is dropped lazily: from a group bucket when it reaches the front, and
-    from a content bucket where it was found. The one case still searched record by
+    from the searched bucket where it was found. The one case still searched record by
     record is many records with the same title and description that differ only in
     metadata, since the metadata check decides each of them.
     """
@@ -362,12 +364,21 @@ class _Unpaired:
         self._previous = previous
         self._paired = paired
         self._by_group: dict[str, dict[Any, deque[int]]] = {}
-        self._by_content: dict[tuple[str, Any, tuple[str, str]], deque[int]] = {}
+        self._by_content: dict[tuple[str, Any], dict[tuple[str, str], deque[int]]] = {}
 
     def add(self, index: int, group: str, cls: Any) -> None:
         self._by_group.setdefault(group, {}).setdefault(cls, deque()).append(index)
-        content = (group, cls, _content_key(self._previous[index]))
-        self._by_content.setdefault(content, deque()).append(index)
+
+    def _content_buckets(
+        self, group: str, cls: Any, members: deque[int]
+    ) -> dict[tuple[str, str], deque[int]]:
+        buckets = self._by_content.get((group, cls))
+        if buckets is None:
+            buckets = self._by_content[group, cls] = {}
+            for index in members:
+                key = _content_key(self._previous[index])
+                buckets.setdefault(key, deque()).append(index)
+        return buckets
 
     def pair_first(
         self, group: str, query: Any, compatible: Callable[[Any, Any], bool]
@@ -395,10 +406,14 @@ class _Unpaired:
     ) -> int | None:
         """Pair with the earliest unpaired record of ``group`` that ``record`` is unchanged from."""
         found: list[tuple[int, deque[int], int]] = []
-        for cls in self._by_group.get(group, {}):
+        key: tuple[str, str] | None = None
+        for cls, members in self._by_group.get(group, {}).items():
             if not compatible(query, cls):
                 continue
-            bucket = self._by_content.get((group, cls, _content_key(record)))
+            bucket: deque[int] | None = members
+            if len(members) > 1:
+                key = key or _content_key(record)
+                bucket = self._content_buckets(group, cls, members).get(key)
             if bucket is None:
                 continue
             self._drop_paired(bucket)

@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from promptbase_exporter.diffing import (
     _changed_fields,
+    _content_key,
     _pair_records,
     _slug_key,
     _title_key,
@@ -1010,6 +1011,13 @@ class PairingWorkTests(unittest.TestCase):
         previous = [row("Untitled", slug=f"a{i}", description=f"old {i}") for i in range(n)]
         current = [row("Untitled", slug=f"b{i}", description=f"new {i}") for i in range(n)]
         self.assertEqual(self.comparisons(previous, current), 0)
+
+    def test_records_with_their_own_slug_are_compared_without_normalising_them(self):
+        n = 200
+        previous = [row(f"T{i}", slug=f"s{i}", description=f"text {i}") for i in range(n)]
+        with patch("promptbase_exporter.diffing._content_key", wraps=_content_key) as spy:
+            diff = compare_catalog_records(previous, [dict(item) for item in previous])
+        self.assertEqual((diff.unchanged, spy.call_count), (n, 0))
 
 
 class ListingKindUnificationTests(unittest.TestCase):
