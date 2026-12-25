@@ -2,6 +2,8 @@ import csv
 import io
 import json
 import os
+import random
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -928,6 +930,63 @@ class TxtScanTests(unittest.TestCase):
             with self.subTest(count=len(item)):
                 _, skipped = scan_txt_catalog(format_records(item, "txt"))
                 self.assertEqual(skipped, [])
+
+
+class CsvSafeSeparatorTests(unittest.TestCase):
+    """Where the list separator is ";", Excel splits our comma CSV on ";" and at the line
+    breaks inside a quoted cell, so a formula after either is as live as one at the start."""
+
+    ALPHABET = "=+-@;,\"' \t\n\r\u00a0x1"
+
+    def _cells(self, records, **options):
+        """Every cell a spreadsheet sees, whichever of the two separators it uses."""
+        text = format_records_as_csv(records, **options).removeprefix(UTF8_BOM)
+        for delimiter in ",;":
+            for row in csv.reader(io.StringIO(text, newline=""), delimiter=delimiter):
+                yield from row
+
+    def _live(self, records, **options):
+        return [
+            cell for cell in self._cells(records, **options)
+            if cell.strip().startswith(("=", "+", "-", "@"))
+        ]
+
+    def test_a_formula_after_a_semicolon_or_a_line_break_is_neutralised(self):
+        for text in ("Great prompt;=1+1;end", "a\n=1+1", "a\r+1", "a\r\n@x", 'a; "=1+1',
+                     "a;'=1", "a;;-1"):
+            with self.subTest(text=text):
+                plain = [hostile_record("T", text, slug="s")]
+                self.assertEqual(self._live(plain, safe=True), [])
+                self.assertEqual(csv_unescape_formula(str(csv_escape_formula(text))), text)
+        self.assertEqual(csv_escape_formula("p;=1+1;end"), "p;'=1+1;end")
+        self.assertEqual(csv_escape_formula("List:\n- item"), "List:\n'- item")
+
+    def test_formula_characters_elsewhere_are_untouched(self):
+        for text in ("a = b", "x;y=1", "a\nb - c", "5 - 3; done", "mail@example.com"):
+            self.assertEqual(csv_escape_formula(text), text)
+
+    def test_random_text_is_never_live_and_always_reads_back(self):
+        rng = random.Random(20261225)
+        for _ in range(4_000):
+            text = "".join(rng.choice(self.ALPHABET) for _ in range(rng.randint(0, 14)))
+            escaped = str(csv_escape_formula(text))
+            self.assertEqual(csv_unescape_formula(escaped), text, repr(text))
+            # The exporter strips the text it is given, so a cell never starts with a space.
+            item = hostile_record(text.strip(), text.strip()[::-1].strip(), slug="s")
+            self.assertEqual(self._live([item, item], safe=True), [], repr(text))
+
+    def test_a_protected_csv_of_an_earlier_version_reads_the_same(self):
+        # It escaped only the first character of a cell.
+        for old_cell, text in (("List:\n- item\n- item", "List:\n- item\n- item"),
+                               ("'=1;=2", "=1;=2"), ("it's; 'fine'", "it's; 'fine'")):
+            self.assertEqual(csv_unescape_formula(old_cell), text)
+
+    def test_long_runs_take_linear_time(self):
+        started = time.perf_counter()
+        for run in ("\n", ";", "\n ", "; '", "' "):
+            text = "x;" + run * 100_000 + "x"
+            self.assertEqual(csv_unescape_formula(str(csv_escape_formula(text))), text)
+        self.assertLess(time.perf_counter() - started, 5)  # quadratic takes minutes
 
 
 if __name__ == "__main__":

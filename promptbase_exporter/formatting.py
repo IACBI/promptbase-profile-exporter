@@ -75,6 +75,11 @@ _NDJSON_LINE_BREAKS = {
 # Spreadsheet apps evaluate a cell that starts with one of these as a formula
 # (CSV/formula injection). --csv-safe prefixes such text cells with "'".
 CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+# Where the system's list separator is ";", Excel splits our comma CSV on ";" and at the
+# line breaks inside a quoted cell, so a cell can also start after one of those, past any
+# space or quote. The formula character is optional only to keep the match linear: a run
+# that leads to none is consumed once instead of being retried from each of its characters.
+_CSV_INNER_CELL_START = re.compile(r"""([;\r\n][\s"']*)([=+\-@])?""")
 # A --csv-safe CSV starts with a UTF-8 byte order mark so Excel, the target of
 # that mode, opens it as UTF-8. It is not a safe-mode marker: any tool may save
 # a CSV with a BOM, so readers strip it from every CSV and learn about safe
@@ -474,14 +479,22 @@ def _csv_list_cell(values: Sequence[object]) -> str:
 
 
 def csv_escape_formula(value: object) -> object:
-    """Prefix a text cell that a spreadsheet would run as a formula with ``'``.
+    """Neutralise what a spreadsheet would run as a formula in a text cell with ``'``.
+
+    The apostrophe goes in front of the cell, and in front of a formula character that
+    follows a ``;`` or a line break inside it.
 
     Only strings are touched: numeric cells such as prices are written by the
     exporter itself and cannot carry a formula. A value that already starts
     with apostrophes before a formula character gets one more, so the escape
     stays reversible for text that genuinely begins with ``'=``.
     """
-    if isinstance(value, str) and value.lstrip("'").startswith(CSV_FORMULA_PREFIXES):
+    if not isinstance(value, str):
+        return value
+    value = _CSV_INNER_CELL_START.sub(
+        lambda match: f"{match[1]}'{match[2]}" if match[2] else match[0], value
+    )
+    if value.lstrip("'").startswith(CSV_FORMULA_PREFIXES):
         return "'" + value
     return value
 
@@ -489,8 +502,10 @@ def csv_escape_formula(value: object) -> object:
 def csv_unescape_formula(value: str) -> str:
     """Reverse :func:`csv_escape_formula` for a value known to be escaped."""
     if value.startswith("'") and value.lstrip("'").startswith(CSV_FORMULA_PREFIXES):
-        return value[1:]
-    return value
+        value = value[1:]
+    return _CSV_INNER_CELL_START.sub(
+        lambda match: match[1].removesuffix("'") + match[2] if match[2] else match[0], value
+    )
 
 
 _HTML_STYLE = """

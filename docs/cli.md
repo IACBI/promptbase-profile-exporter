@@ -202,9 +202,14 @@ as a formula when the file is opened in Excel, LibreOffice, or Google Sheets.
 Prompt titles and descriptions are written by whoever owns the profile, so if
 you open CSV exports of other people's profiles in a spreadsheet, add
 `--csv-safe`: such cells get a leading apostrophe, which spreadsheets display
-as plain text. Numeric columns are never changed. It is off by default so the
+as plain text. An apostrophe also goes in front of those four characters where they
+follow a `;` or a line break inside a cell, with or without spaces and quotes in
+between: Excel splits a CSV there on a system whose list separator is `;`, as in
+Turkish and most European locales, and would run what follows. A bullet line in a
+description that starts with `-` therefore gains an apostrophe in a `--csv-safe`
+file. Numeric columns are never changed. It is off by default so the
 CSV stays byte-for-byte faithful for scripts that parse it. Text that already
-starts with an apostrophe before one of those characters gets one more, so the
+has an apostrophe before one of those characters gets one more, so the
 escape is always reversible.
 
 A `--csv-safe` file also starts with a UTF-8 byte order mark (BOM), which
