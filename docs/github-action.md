@@ -360,7 +360,7 @@ Before the first run, set the repository's Pages source to **GitHub Actions**
 | `extra-fields` | Empty | Extra fields to include, comma-separated or `all`: `tags`, `engine`, `nsfw`, `featured`, `updated`, `last_sale`, `unique_sales`. Not for `txt`. |
 | `csv-safe` | `false` | Protect CSV text cells from spreadsheet formula injection. Requires CSV output. |
 | `compare-csv-safe` | `false` | The CSV `compare` / `update-file` catalog was written with `csv-safe`; restore its escaped cells when comparing. |
-| `dry-run` | `false` | Fetch, filter, and validate without writing files. Skips the artifact upload. |
+| `dry-run` | `false` | Fetch, filter, compare, and validate as a real run would, without writing files. With `fail-on-diff`, changes still exit with code 2. Skips the artifact upload and the diff report, so the comparison outputs are not set. |
 | `timestamp-filenames` | `false` | Add a timestamp to generated filenames. |
 | `allow-missing-descriptions` | `false` | Write partial exports when descriptions are missing. |
 | `python-version` | `3.12` | Python version used by `actions/setup-python`. |
@@ -380,7 +380,8 @@ Before the first run, set the repository's Pages source to **GitHub Actions**
 | `diff-json` | With `compare` or `update-file`: path of the machine-readable JSON diff report. |
 
 The comparison outputs are set even when `fail-on-diff` fails the step, so a
-later step with `if: always()` can still read them.
+later step with `if: always()` can still read them. They are empty when no comparison
+report was written, for example after a usage error or in a dry run.
 
 With `compare` or `update-file`, the action also writes the diff report (the
 Markdown form of `diff-json`) to the workflow run's summary page, so you can see

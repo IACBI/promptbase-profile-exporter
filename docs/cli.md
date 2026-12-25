@@ -35,10 +35,16 @@ pb acb
 pb @acb
 ```
 
+In a URL or a `profile/...` path, percent-encoded characters are decoded and anything
+after the username is ignored (`profile/foo%20bar/prompts?x=1` is `foo bar`).
+
 Pass several profiles to export each of them in one run. Each profile gets its
 own files, `--timestamp-filenames` stamps them all with the same time, and a
 profile that fails is reported without stopping the others (the run then exits
-with `1`). Duplicates are exported once.
+with `1`). The same profile given twice, in any of the forms above, is exported once.
+Two usernames that lead to the same file name (`foo` and `foo_`, or on Windows `foo`
+and `Foo`) cannot share a run's output directory: the second is reported as an error
+rather than replacing the first one's export.
 
 ```bash
 pb @acb @dreamydesigns emanema --format json
@@ -79,10 +85,12 @@ pb @a --config promptbase.toml @b           # profiles and options may alternate
   not supported.
 - **Precedence:** the file supplies defaults and anything on the command line
   overrides it. `diff_output` is repeatable, so the command line adds to the
-  file's reports rather than replacing them. When the command line sets an option
-  that excludes one from the file (`--paid-only` against `free_only`, `--verbose`
-  against `quiet`), the command line's wins. An on/off option set in the file
-  cannot be switched off from the command line; edit the file or use another.
+  file's reports rather than replacing them. `--free-only` and `--paid-only`, and
+  `--quiet` and `--verbose`, exclude each other: when the file sets one and the
+  command line the other, the command line's wins. Any other pair that cannot be
+  combined, such as `output_file` in the file and `--update-file`, is an error. An
+  on/off option set in the file cannot be switched off from the command line; edit the
+  file or use another.
 - **Encoding:** UTF-8, with or without a byte order mark (Windows Notepad adds one).
 - **Paths** in the file are relative to the directory you run `pb` from, as they
   are on the command line, not to the file.
@@ -178,6 +186,10 @@ per prompt:
 
 Creates clean, modern logo concepts.
 ```
+
+Markdown has the same limit as TXT: a description containing a line such as
+`## 2. Something`, a blank line, and then a line that starts with `- URL:` reads as
+another record, so the export fails its check and writes nothing.
 
 Titles and descriptions are written exactly as their author wrote them, so a Markdown catalog
 can contain raw HTML, links, and remote images (`![](https://...)`). GitHub sanitises
@@ -402,7 +414,7 @@ pb @acb --mode text --output-file catalogs/text-prompts.csv
 
 `--compare` checks the current profile against a catalog you exported earlier
 and reports what was added, removed, or changed. It reads JSON, CSV, TXT,
-Markdown, and HTML catalogs. Records are matched by slug, falling back to title for
+Markdown, HTML, and NDJSON catalogs. Records are matched by slug, falling back to title for
 formats that do not store one.
 
 ```bash
@@ -440,8 +452,10 @@ catalogs does not record (TXT stores no price, for example) is never reported
 as changed.
 
 `--diff-output` writes the report as JSON when the path ends in `.json` and as
-Markdown otherwise, and can be repeated to write both. The JSON form is meant
-for scripts:
+Markdown otherwise, and can be repeated to write both. A report never replaces a
+catalog: a path that is also the compared catalog, the file being exported, or another
+`--diff-output` is an error (in `pb-diff`, either input or another report). The JSON
+form is meant for scripts:
 
 ```json
 {
@@ -476,6 +490,10 @@ pb @acb --mode all --update-file exports/acb_all_prompts.json
 
 `--update-file` compares with the file it rewrites, so it cannot be combined with
 `--compare`.
+
+The rewrite holds the fields this run asks for. If a JSON, NDJSON, CSV, or HTML catalog
+has [extra fields](#extra-fields) that `--extra-fields` does not name, they are dropped,
+and a warning on stderr names them.
 
 Because the rewrite replaces the whole file, `--update-file` refuses a catalog that
 holds entries which are not records (for example a `null` or a number inside a JSON
@@ -637,12 +655,17 @@ recorded), and `2` when an `--alert` rule fired.
 ## Inspecting without writing
 
 ```bash
-pb @acb --dry-run        # fetch, filter, and validate; list planned outputs
+pb @acb --dry-run        # fetch, filter, compare, and validate; list planned outputs
 pb @acb --list-domains   # prompt counts per domain
 pb @acb --list-types     # prompt counts per PromptBase type
 pb @acb --verbose        # also print the active filters and output settings
-pb @acb --quiet          # print nothing except errors
+pb @acb --quiet          # print nothing except errors and warnings
 ```
+
+A dry run ends the way the real run would, short of a failed write. It renders and checks each catalog, and with
+`--compare` or `--update-file` it also makes the comparison, prints the report, and
+exits with `2` under `--fail-on-diff` when there are changes. It writes no file, so a
+`--diff-output` report is skipped too.
 
 ## Options
 
@@ -674,11 +697,11 @@ pb @acb --quiet          # print nothing except errors
 | `--timestamp-filenames` | off | Append `_YYYYMMDD_HHMMSS` to generated filenames. |
 | `--output-file` | none | Write a single catalog to this exact path. Needs `--mode all`, `text`, or `image`. The file is checked before it is written, so a failed check leaves an existing file as it was. |
 | `--overwrite` | off | Allow `--output-file` to replace an existing file. |
-| `--compare` | none | Compare against an existing JSON, CSV, TXT, Markdown, or HTML catalog. |
-| `--diff-output` | none | Also write the comparison report to this path: JSON for `.json`, Markdown otherwise. Repeatable. Needs `--compare` or `--update-file`. |
-| `--fail-on-diff` | off | Exit with code `2` when the comparison finds changes. |
-| `--update-file` | none | Compare against an existing catalog and rewrite it in place. The rewrite is atomic, so a failed write leaves the old catalog intact. Refuses (exit 1) a catalog with entries that are not records or have neither a title nor a slug, a CSV without a `title` column, or TXT or Markdown text outside any record. Needs `--mode all`, `text`, or `image`. |
-| `--dry-run` | off | Fetch, filter, and validate without writing files. |
+| `--compare` | none | Compare against an existing JSON, CSV, TXT, Markdown, HTML, or NDJSON catalog. |
+| `--diff-output` | none | Also write the comparison report to this path: JSON for `.json`, Markdown otherwise. Repeatable. Needs `--compare` or `--update-file`. Must not be a catalog of the same run. |
+| `--fail-on-diff` | off | Exit with code `2` when the comparison (`--compare` or `--update-file`) finds changes. |
+| `--update-file` | none | Compare against an existing catalog and rewrite it in place. The rewrite is atomic, so a failed write leaves the old catalog intact. Refuses (exit 1) a catalog with entries that are not records or have neither a title nor a slug, a CSV without a `title` column, or TXT or Markdown text outside any record. Warns when it drops extra fields. Needs `--mode all`, `text`, or `image`. |
+| `--dry-run` | off | Fetch, filter, compare, and validate as a real run would, without writing any file, a `--diff-output` report included. |
 | `--list-domains` | off | Print domain counts after filters, then exit. |
 | `--list-types` | off | Print PromptBase type counts after filters, then exit. |
 | `--quiet` | off | Suppress normal output. Cannot be combined with `--verbose`. |

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import os
 import sys
 from collections import Counter
 from collections.abc import Sequence
@@ -11,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .client import PromptBaseError, fetch_prompts
+from .client import PromptBaseError, fetch_prompts, parse_profile_input
 from .config import (
     ConfigError,
     check_arguments,
@@ -21,6 +22,7 @@ from .config import (
     without_overridden,
 )
 from .console import make_output_safe, printable
+from .convert import present_extra_fields
 from .dates import parse_datetime_ms
 from .diffing import (
     CatalogDiff,
@@ -40,10 +42,11 @@ from .formatting import (
     infer_format_from_path,
     parse_csv_option,
     parse_extra_fields,
+    same_file,
     sorted_newest_to_oldest,
     write_rendered,
 )
-from .layout import LAYOUTS, count_files, unique_names, write_markdown_files
+from .layout import LAYOUTS, count_files, folder_name, unique_names, write_markdown_files
 from .models import EXTRA_FIELDS, ITEM_TYPE_PLURALS, ITEM_TYPES, PromptRecord
 from .pipeline import Selection, split_modes, without_description
 
@@ -238,7 +241,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--compare",
         type=Path,
-        help="Compare the selected prompts against an existing JSON, CSV, TXT, or Markdown export.",
+        help=(
+            "Compare the selected prompts against an existing JSON, CSV, TXT, Markdown, "
+            "HTML, or NDJSON export."
+        ),
     )
     parser.add_argument(
         "--diff-output",
@@ -252,7 +258,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--fail-on-diff",
         action="store_true",
-        help="Exit with code 2 when --compare finds added, removed, or changed records.",
+        help=(
+            "Exit with code 2 when --compare or --update-file finds added, removed, or "
+            "changed records."
+        ),
     )
     parser.add_argument(
         "--update-file",
@@ -281,7 +290,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Fetch, filter, and validate records without writing files.",
+        help=(
+            "Fetch, filter, compare, and validate as a real run would, without writing "
+            "any file, a --diff-output report included."
+        ),
     )
     parser.add_argument(
         "--list-domains",
@@ -345,10 +357,12 @@ def main(argv: list[str] | None = None) -> int:
         else None
     )
     exit_codes: list[int] = []
+    # The exports of this run and the profile each belongs to.
+    exported: list[tuple[Path, str]] = []
     for index, profile_input in enumerate(options.profiles):
         if index and not args.quiet:
             print()
-        exit_codes.append(export_profile(profile_input, args, options, timestamp))
+        exit_codes.append(export_profile(profile_input, args, options, timestamp, exported))
     # A failed profile does not stop the others, but the run still reports it.
     if EXIT_ERROR in exit_codes:
         return EXIT_ERROR
@@ -362,8 +376,12 @@ def export_profile(
     args: argparse.Namespace,
     options: RunOptions,
     timestamp: str | None,
+    exported: list[tuple[Path, str]],
 ) -> int:
-    """Fetch, filter, and write the exports for one profile; return its exit code."""
+    """Fetch, filter, and write the exports for one profile; return its exit code.
+
+    ``exported`` holds the exports of the profiles before it, and gains this one's.
+    """
     try:
         profile, records = fetch_prompts(
             profile_input, extra_fields=options.extra_fields, item_type=args.item_type
@@ -445,8 +463,20 @@ def export_profile(
 
     if args.dry_run or args.list_domains or args.list_types:
         if not args.quiet:
-            print("Dry run: no files written.")
-        return EXIT_SUCCESS
+            skipped = " The --diff-output report is not written either."
+            print("Dry run: no files written." + (skipped if args.diff_output else ""))
+        if not args.dry_run:
+            return EXIT_SUCCESS
+
+    destinations = planned_paths(output_dir, profile.username, modes, options, args, timestamp)
+    try:
+        check_report_paths(
+            args.diff_output or [], [(path, "a file this run exports") for path in destinations]
+        )
+        check_not_exported(destinations, profile.username, exported)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
 
     diff_exit_code = EXIT_SUCCESS
     if options.compare_path:
@@ -454,10 +484,11 @@ def export_profile(
             selected_records,
             modes,
             options.compare_path,
-            args.diff_output or [],
+            [] if args.dry_run else args.diff_output or [],
             args.fail_on_diff,
             quiet=args.quiet,
             csv_safe=args.compare_csv_safe,
+            extra_fields=options.extra_fields,
             # --update-file rewrites this file, so an entry it would silently drop is an error.
             rewriting=args.update_file is not None,
         )
@@ -472,63 +503,22 @@ def export_profile(
             # EXIT_DIFF code is returned after writing.
             return diff_exit_code
 
-    if options.output_file:
-        mode = modes[0]
-        filtered = filter_records(selected_records, mode)
-        # Check the rendered text before the destination is touched: a file that
-        # fails the check must not replace the catalog that was there before.
-        content = format_records(
-            filtered,
-            options.export_format,
-            csv_safe=args.csv_safe,
-            extra_fields=options.extra_fields,
-            item_type=args.item_type,
-        )
-        written_count = validate_rendered(
-            content, options.output_file, options.export_format, len(filtered)
-        )
-        if written_count is None:
-            return EXIT_ERROR
-        try:
-            output_path = write_rendered(
-                options.output_file, content, overwrite=options.overwrite_output
-            )
-        except FileExistsError as exc:
-            print(f"error: {exc}. Use --overwrite to replace it.", file=sys.stderr)
-            return EXIT_ERROR
-        except OSError as exc:
-            print(
-                f"error: could not write {options.output_file}: {exc}",
-                file=sys.stderr,
-            )
-            return EXIT_ERROR
-        if not args.quiet:
-            print(f"Wrote {mode:>5}: {written_count:>4} {kind} -> {output_path}")
-            print_summary(selected_records, all_count=len(records))
-        return diff_exit_code
-
     if options.layout == "files":
-        for mode in modes:
-            filtered = filter_records(selected_records, mode)
-            written_count = write_files_for_mode(
-                output_dir, profile.username, mode, filtered, options, args, timestamp
-            )
-            if written_count is None:
-                return EXIT_ERROR
+        for mode, directory in zip(modes, destinations, strict=True):
+            if not args.dry_run:
+                filtered = filter_records(selected_records, mode)
+                written_count = write_files_for_mode(
+                    output_dir, profile.username, mode, filtered, options, args, timestamp
+                )
+                if written_count is None:
+                    return EXIT_ERROR
+            exported.append((directory, profile.username))
     else:
         # Every mode is rendered and checked before any file is written, so a failed
         # check in one mode leaves the existing exports of all modes as they were.
         pending: list[tuple[str, Path, str, int]] = []
-        for mode in modes:
+        for mode, output_path in zip(modes, destinations, strict=True):
             filtered = filter_records(selected_records, mode)
-            output_path = export_path(
-                output_dir,
-                profile.username,
-                mode,
-                options.export_format,
-                timestamp,
-                args.item_type,
-            )
             content = format_records(
                 filtered,
                 options.export_format,
@@ -536,24 +526,93 @@ def export_profile(
                 extra_fields=options.extra_fields,
                 item_type=args.item_type,
             )
-            written_count = validate_rendered(
+            rendered_count = validate_rendered(
                 content, output_path, options.export_format, len(filtered)
             )
-            if written_count is None:
+            if rendered_count is None:
                 return EXIT_ERROR
-            pending.append((mode, output_path, content, written_count))
-        for mode, output_path, content, written_count in pending:
-            try:
-                write_rendered(output_path, content, overwrite=True)
-            except OSError as exc:
-                print(f"error: could not write export to {output_dir}: {exc}", file=sys.stderr)
-                return EXIT_ERROR
-            if not args.quiet:
-                print(f"Wrote {mode:>5}: {written_count:>4} {kind} -> {output_path}")
+            pending.append((mode, output_path, content, rendered_count))
+        # A generated export replaces the one from the last run; --output-file asks first.
+        overwrite = options.output_file is None or options.overwrite_output
+        for mode, output_path, content, count in pending:
+            if args.dry_run:
+                if not overwrite and os.path.lexists(output_path):
+                    print(f"error: {_already_exists(output_path)}", file=sys.stderr)
+                    return EXIT_ERROR
+            else:
+                try:
+                    write_rendered(output_path, content, overwrite=overwrite)
+                except (OSError, ValueError) as exc:  # ValueError: "." names no file
+                    # A parent that is a file raises FileExistsError too, and no option
+                    # replaces that one.
+                    if (
+                        isinstance(exc, FileExistsError)
+                        and not overwrite
+                        and os.path.lexists(output_path)
+                    ):
+                        message = _already_exists(output_path)
+                    elif options.output_file:
+                        message = f"could not write {output_path}: {exc}"
+                    else:
+                        message = f"could not write export to {output_dir}: {exc}"
+                    print(f"error: {message}", file=sys.stderr)
+                    return EXIT_ERROR
+                if not args.quiet:
+                    print(f"Wrote {mode:>5}: {count:>4} {kind} -> {output_path}")
+            exported.append((output_path, profile.username))
 
-    if not args.quiet:
+    if not args.quiet and not args.dry_run:
         print_summary(selected_records, all_count=len(records))
-    return EXIT_SUCCESS
+    return diff_exit_code
+
+
+def _already_exists(path: Path) -> str:
+    return f"Output file already exists: {path}. Use --overwrite to replace it."
+
+
+def planned_paths(
+    output_dir: Path,
+    username: str,
+    modes: Sequence[str],
+    options: RunOptions,
+    args: argparse.Namespace,
+    timestamp: str | None,
+) -> list[Path]:
+    """Where each mode's export goes: a file, or a folder with ``--layout files``."""
+    if options.output_file:
+        return [options.output_file]
+    if options.layout == "files":
+        return [
+            output_dir / folder_name(username, mode, args.item_type, timestamp) for mode in modes
+        ]
+    return [
+        export_path(output_dir, username, mode, options.export_format, timestamp, args.item_type)
+        for mode in modes
+    ]
+
+
+def check_report_paths(reports: Sequence[Path], files: Sequence[tuple[Path, str]]) -> None:
+    """Refuse a ``--diff-output`` that would replace one of ``files`` (each with what it
+    is) or another report."""
+    for index, report in enumerate(reports):
+        for path, what in files:
+            if same_file(report, path):
+                raise ValueError(f"--diff-output {report} is {what}; choose another path")
+        if any(same_file(report, other) for other in reports[:index]):
+            raise ValueError(f"--diff-output {report} is given more than once")
+
+
+def check_not_exported(
+    paths: Sequence[Path], username: str, exported: Sequence[tuple[Path, str]]
+) -> None:
+    """Refuse a path this run already used for another profile whose file name is alike."""
+    for path in paths:
+        for used, owner in exported:
+            if owner != username and same_file(path, used):
+                raise ValueError(
+                    f"cannot export @{username} to {path}: already used for @{owner} in this "
+                    "run. Export them separately, with different --output-dir values"
+                )
 
 
 def write_files_for_mode(
@@ -592,9 +651,12 @@ def write_files_for_mode(
 
 
 def normalize_options(args: argparse.Namespace) -> RunOptions:
-    # Order-preserving de-duplication: the same profile twice would only
-    # rewrite the same files.
-    profiles = list(dict.fromkeys(profile.strip() for profile in args.profiles))
+    # Order-preserving de-duplication, whatever form each profile is given in: the
+    # same profile twice would only rewrite the same files.
+    unique: dict[str, str] = {}
+    for profile in args.profiles:
+        unique.setdefault(_profile_key(profile), profile.strip())
+    profiles = list(unique.values())
     if not all(profiles):
         raise ValueError("profile cannot be empty")
     if args.layout == "files" and (args.output_file or args.compare or args.update_file):
@@ -665,6 +727,12 @@ def normalize_options(args: argparse.Namespace) -> RunOptions:
         output_file = args.update_file
         compare_path = args.update_file
         overwrite_output = True
+    protected = []
+    if compare_path:
+        protected.append((compare_path, "the catalog being compared"))
+    if output_file:
+        protected.append((output_file, "the file this run exports"))
+    check_report_paths(args.diff_output or [], protected)
 
     if output_file and not args.format:
         export_format = infer_format_from_path(output_file)
@@ -723,6 +791,13 @@ def normalize_options(args: argparse.Namespace) -> RunOptions:
     )
 
 
+def _profile_key(profile: str) -> str:
+    try:
+        return parse_profile_input(profile)
+    except PromptBaseError:  # reported when its turn comes, without stopping the others
+        return profile.strip()
+
+
 def validate_rendered(
     content: str,
     output_path: Path,
@@ -746,7 +821,7 @@ def _expect_count(output_path: Path, count: int, expected: int) -> int | None:
     if count != expected:
         print(
             f"error: validation failed for {output_path}: "
-            f"expected {expected}, wrote {count}",
+            f"expected {expected}, found {count}",
             file=sys.stderr,
         )
         return None
@@ -763,11 +838,13 @@ def handle_compare(
     quiet: bool,
     csv_safe: bool = False,
     rewriting: bool = False,
+    extra_fields: Sequence[str] = (),
 ) -> int:
     """Compare the selected records with a catalog file; ``rewriting`` for --update-file.
 
     A rewrite is strict: a catalog with entries that are not records is refused, since
     the rewrite would drop them. A plain --compare only reads the file, so it skips them.
+    A rewrite without an extra field the catalog has is allowed, with a warning.
     """
     try:
         previous_records = load_catalog(compare_path, csv_safe=csv_safe, strict=rewriting)
@@ -777,6 +854,16 @@ def handle_compare(
         else:
             print(f"error: could not load comparison catalog: {exc}", file=sys.stderr)
         return EXIT_ERROR
+    if rewriting:
+        present = present_extra_fields(previous_records)
+        dropped = [name for name in present if name not in extra_fields]
+        if dropped:
+            keep = ",".join(name for name in EXTRA_FIELDS if name in {*present, *extra_fields})
+            print(
+                f"warning: {compare_path} has extra fields this run does not write: "
+                f"{', '.join(dropped)}. Use --extra-fields {keep} to keep them.",
+                file=sys.stderr,
+            )
     filtered = filter_records(selected_records, modes[0])
     diff = compare_catalogs(previous_records, filtered)
     return _finish_diff(diff, diff_outputs, fail_on_diff, quiet=quiet)
@@ -804,7 +891,7 @@ def write_diff_reports(paths: list[Path], diff: CatalogDiff, *, quiet: bool) -> 
     for path in paths:
         try:
             write_diff_report(path, diff)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:  # ValueError: "." names no file
             print(f"error: could not write diff report to {path}: {exc}", file=sys.stderr)
             return False
         if not quiet:
@@ -817,7 +904,7 @@ def build_diff_parser() -> argparse.ArgumentParser:
         prog="promptbase-diff",
         description=(
             "Compare two exported PromptBase catalogs without fetching anything. "
-            "Reads JSON, CSV, TXT, Markdown, and HTML catalogs."
+            "Reads JSON, CSV, TXT, Markdown, HTML, and NDJSON catalogs."
         ),
     )
     parser.add_argument("previous", type=Path, help="The older catalog.")
@@ -860,6 +947,14 @@ def diff_main(argv: list[str] | None = None) -> int:
     """Entry point for ``pb-diff``: compare two catalog files offline."""
     make_output_safe()
     args = build_diff_parser().parse_args(argv)
+    try:
+        check_report_paths(
+            args.diff_output or [],
+            [(args.previous, "the previous catalog"), (args.current, "the current catalog")],
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
     loaded: list[list[dict[str, Any]]] = []
     for path, csv_safe in (
         (args.previous, args.previous_csv_safe),

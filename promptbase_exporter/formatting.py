@@ -826,10 +826,15 @@ def _storable(content: str) -> str:
 
 
 def same_file(first: Path, second: Path) -> bool:
-    """Whether both paths lead to one existing file, by a link or another spelling too."""
+    """Whether two paths name one file, by a link or another spelling too.
+
+    Neither has to exist yet.
+    """
+    if os.path.normcase(os.path.abspath(first)) == os.path.normcase(os.path.abspath(second)):
+        return True
     try:
         return first.samefile(second)
-    except OSError:
+    except (OSError, ValueError):
         return False
 
 
