@@ -630,6 +630,23 @@ class NewWebOptionTests(unittest.TestCase):
         self.assertIn('<option value="html">html</option>', html)
 
 
+class FieldLabelTests(unittest.TestCase):
+    def test_number_errors_name_the_field_by_its_label(self):
+        page = render_form()
+        for field, label in (
+            ("min_price", "Minimum price"),
+            ("max_price", "Maximum price"),
+            ("min_sales", "Minimum sales"),
+            ("min_rating", "Minimum rating"),
+            ("limit", "Limit"),
+        ):
+            self.assertIn(f'<label for="{field}">{label}</label>', page)
+            for value in ("abc", "-1"):
+                with self.subTest(field=field, value=value):
+                    with self.assertRaisesRegex(WebInputError, f"^{label} (must|cannot) be"):
+                        build_request_config({"profile": "acb", field: value})
+
+
 class CompareFileTests(unittest.TestCase):
     def test_accepts_catalog_inside_working_directory(self):
         with _in_directory() as root:
@@ -648,7 +665,8 @@ class CompareFileTests(unittest.TestCase):
             ({"mode": "all", "compare_file": "../catalog.json"}, "working directory"),
             ({"mode": "all", "compare_file": "//attacker.example/share/x.json"},
              "working directory"),
-            ({"mode": "all", "compare_file": "notes.yaml"}, "JSON, CSV, TXT"),
+            ({"mode": "all", "compare_file": "notes.yaml"},
+             "JSON, CSV, TXT, Markdown, HTML, or NDJSON"),
             ({"mode": "all", "compare_file": "missing.json"}, "not found"),
         ]
         with _in_directory():
@@ -1044,7 +1062,7 @@ class ClientDisconnectTests(unittest.TestCase):
 class GetDisconnectTests(unittest.TestCase):
     """A client that drops mid-response on a GET is closed quietly, not raised."""
 
-    PATHS = ("/healthz", "/", "/nope", "/download?file=exports/acb_all_prompts.json")
+    PATHS = ("/healthz", "/", "/export", "/nope", "/download?file=exports/acb_all_prompts.json")
 
     def _get(self, path, write_error):
         with _in_directory():
@@ -1129,6 +1147,51 @@ class WildcardHostTests(unittest.TestCase):
             for host in ("127.0.0.1:8765", "localhost:8765", "[::1]:8765"):
                 with self.subTest(bind=bind, host=host):
                     self.assertIsNone(_guard(bind, {"Host": host}))
+
+
+class OriginGuardTests(unittest.TestCase):
+    """An Origin is accepted only when it is the authority the request was sent to."""
+
+    def test_a_page_on_another_port_or_scheme_is_refused(self):
+        cases = (
+            ("127.0.0.1", "localhost:8765", "http://localhost"),
+            ("127.0.0.1", "127.0.0.1:8765", "http://127.0.0.1"),
+            ("127.0.0.1", "127.0.0.1:8765", "http://localhost:8765"),
+            ("192.168.1.5", "192.168.1.5:8765", "http://192.168.1.5"),
+            ("192.168.1.5", "192.168.1.5:8765", "http://192.168.1.5:9999"),
+            ("0.0.0.0", "192.168.1.5:8765", "http://192.168.1.5"),
+            ("0.0.0.0", "192.168.1.5:8765", "http://localhost:8765"),
+            ("127.0.0.1", "127.0.0.1:8765", "ftp://127.0.0.1:8765"),
+            ("127.0.0.1", "127.0.0.1:8765", "http://["),
+        )
+        for bind, host, origin in cases:
+            with self.subTest(bind=bind, host=host, origin=origin):
+                self.assertIsNotNone(_guard(bind, {"Host": host, "Origin": origin}))
+
+    def test_an_opaque_origin_is_refused_on_every_bind(self):
+        # Sandboxed frames send "null", so accepting it would let any site through.
+        for bind in ("127.0.0.1", "192.168.1.5", "0.0.0.0"):
+            with self.subTest(bind=bind):
+                headers = {"Host": f"{bind}:8765", "Origin": "null"}
+                self.assertIsNotNone(_guard(bind, headers))
+
+    def test_an_origin_without_a_host_header_is_refused(self):
+        for origin in ("http://127.0.0.1:8765", "http://"):
+            with self.subTest(origin=origin):
+                self.assertIsNotNone(_guard("127.0.0.1", {"Origin": origin}))
+
+    def test_a_lan_page_may_submit_its_own_form(self):
+        # Over plain http a browser sends no Sec-Fetch-Site to a non-loopback address.
+        for bind, authority in (
+            ("192.168.1.5", "192.168.1.5:8765"),
+            ("0.0.0.0", "192.168.1.5:8765"),
+            ("", "192.168.1.5:8765"),
+            ("::", "[fd00::5]:8765"),
+        ):
+            for scheme in ("http", "https"):
+                with self.subTest(bind=bind, scheme=scheme):
+                    headers = {"Host": authority, "Origin": f"{scheme}://{authority}"}
+                    self.assertIsNone(_guard(bind, headers))
 
 
 class LiveHostHeaderTests(unittest.TestCase):
