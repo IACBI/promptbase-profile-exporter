@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import stat
+import sys
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
@@ -828,14 +829,19 @@ def _storable(content: str) -> str:
 def same_file(first: Path, second: Path) -> bool:
     """Whether two paths name one file, by a link or another spelling too.
 
-    Neither has to exist yet.
+    Neither has to exist yet. Where one does not, letter case is ignored on Windows and
+    macOS, whose volumes ignore it unless set up otherwise.
     """
-    if os.path.normcase(os.path.abspath(first)) == os.path.normcase(os.path.abspath(second)):
-        return True
     try:
         return first.samefile(second)
     except (OSError, ValueError):
-        return False
+        return _path_key(first) == _path_key(second)
+
+
+def _path_key(path: Path) -> str:
+    key = os.path.normcase(os.path.abspath(path))
+    # normcase() changes nothing on macOS.
+    return key.casefold() if sys.platform == "darwin" else key
 
 
 def _atomic_write_text(path: Path, content: str) -> None:

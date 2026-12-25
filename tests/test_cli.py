@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -20,6 +21,7 @@ from promptbase_exporter.formatting import (
     EXPORT_FORMATS,
     FORMAT_EXTENSIONS,
     format_records,
+    same_file,
     write_export,
     write_export_to_path,
 )
@@ -1538,7 +1540,7 @@ class ProfileIdentityTests(OneRun, unittest.TestCase):
 
     def test_a_second_profile_never_replaces_the_first_ones_export(self):
         names = [("foo", "foo_")]
-        if os.path.normcase("F") == "f":
+        if os.path.normcase("F") == "f" or sys.platform == "darwin":
             names.append(("foo", "Foo"))
         for first, second in names:
             for argv in ([], ["--dry-run"], ["--layout", "files"]):
@@ -1584,6 +1586,51 @@ class OverwriteHintTests(OneRun, unittest.TestCase):
         )
         self.assertEqual(code, EXIT_ERROR)
         self.assertIn("could not write", stderr)
+
+
+class SameFileTests(OneRun, unittest.TestCase):
+    def test_letter_case_is_ignored_on_macos_only_while_a_file_is_missing(self):
+        upper, lower = self.root / "Q.md", self.root / "q.md"
+        with patch("os.path.normcase", side_effect=lambda path: path):
+            with patch("sys.platform", "darwin"):
+                self.assertTrue(same_file(upper, lower))
+                self.assertFalse(same_file(upper, self.root / "r.md"))
+            with patch("sys.platform", "linux"):
+                self.assertFalse(same_file(upper, lower))
+
+    def test_two_existing_files_are_told_apart(self):
+        first, second = self.root / "a.md", self.root / "b.md"
+        first.write_text("a", encoding="utf-8")
+        second.write_text("a", encoding="utf-8")
+        self.assertFalse(same_file(first, second))
+        self.assertTrue(same_file(first, self.root / "sub" / ".." / "a.md"))
+
+
+class ForgottenCompareCsvSafeTests(OneRun, unittest.TestCase):
+    BULLETS = PromptRecord("A", "Uses:\n- one\n- two", "a", "gpt", "text", 1, 1.0)
+
+    def rewrite(self, catalog, *argv):
+        return self.run_pb(
+            ["@acb", "--mode", "all", "--update-file", catalog, "--csv-safe", *argv],
+            [self.BULLETS],
+        )
+
+    def test_rewriting_a_safe_catalog_without_the_flag_warns(self):
+        catalog = self.write("u.csv", [self.BULLETS], csv_safe=True)
+        code, out, stderr = self.rewrite(catalog)
+        self.assertEqual(code, 0)
+        self.assertIn("- Changed: 1", out)
+        self.assertIn("Add --compare-csv-safe if it is one", stderr)
+
+        code, out, stderr = self.rewrite(catalog, "--compare-csv-safe")
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertIn("- Changed: 0", out)
+
+    def test_protecting_an_ordinary_catalog_does_not_warn(self):
+        catalog = self.write("u.csv", [self.BULLETS])
+        code, out, stderr = self.rewrite(catalog)
+        self.assertEqual((code, stderr), (0, ""))
+        self.assertIn("- Changed: 0", out)
 
 
 class DroppedExtraFieldsTests(OneRun, unittest.TestCase):

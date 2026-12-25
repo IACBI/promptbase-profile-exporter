@@ -359,7 +359,7 @@ Before the first run, set the repository's Pages source to **GitHub Actions**
 | `layout` | Empty | `files` writes one Markdown file per prompt, with YAML front matter, into a folder per catalog. Empty means one file per catalog. |
 | `extra-fields` | Empty | Extra fields to include, comma-separated or `all`: `tags`, `engine`, `nsfw`, `featured`, `updated`, `last_sale`, `unique_sales`. Not for `txt`. |
 | `csv-safe` | `false` | Protect CSV text cells from spreadsheet formula injection. Requires CSV output. |
-| `compare-csv-safe` | `false` | The CSV `compare` / `update-file` catalog was written with `csv-safe`; restore its escaped cells when comparing. |
+| `compare-csv-safe` | `false` | The CSV `compare` / `update-file` catalog was written with `csv-safe`; restore its escaped cells when comparing. Set it together with `csv-safe` when `update-file` keeps such a catalog up to date, or its bulleted descriptions compare as changed on every run. |
 | `dry-run` | `false` | Fetch, filter, compare, and validate as a real run would, without writing files. With `fail-on-diff`, changes still exit with code 2. Skips the artifact upload and the diff report, so the comparison outputs are not set. |
 | `timestamp-filenames` | `false` | Add a timestamp to generated filenames. |
 | `allow-missing-descriptions` | `false` | Write partial exports when descriptions are missing. |

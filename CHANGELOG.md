@@ -19,14 +19,16 @@ All notable changes to this project will be documented in this file.
 - `--csv-safe` also protects a `=`, `+`, `-`, or `@` that follows a `;` or a line break inside
   a cell. Excel splits a CSV there where the system's list separator is `;`, so such text
   could still run as a formula. Bullet lines that start with `-` gain an apostrophe in a safe
-  CSV; reading it back as safe restores them.
+  CSV; reading it back as safe restores them. **If you keep a safe catalog up to date, pass
+  `--compare-csv-safe` (Action: `compare-csv-safe`) too**: without it, prompts with such
+  lines now compare as changed on every run, and `--update-file` warns about it.
 - A CSV without a `title` column (another program's file, or a catalog Excel saved with `;`)
   is refused by `--compare`, `--update-file`, and `pb-diff` instead of comparing as unchanged
   or being overwritten. `--update-file` also refuses JSON, NDJSON, and HTML records with
   neither a title nor a slug.
 - `pb-convert` stops at text or tags of the wrong type instead of converting them to text or
   dropping them.
-- Comparing catalogs is two to four times faster and uses about a third of the memory when
+- Comparing catalogs is about twice as fast or better and uses less than half the memory when
   listings have their own slugs.
 - Bare `https://` and `www.` addresses in titles are escaped in Markdown reports.
 

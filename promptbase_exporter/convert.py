@@ -147,7 +147,7 @@ def convert_catalog(
     written = count_records_in_text(_storable(content), export_format)
     if written != len(records):
         raise ValueError(
-            f"validation failed for {destination}: expected {len(records)}, wrote {written}"
+            f"validation failed for {destination}: expected {len(records)}, found {written}"
         )
     write_rendered(destination, content, overwrite=overwrite)
     return written

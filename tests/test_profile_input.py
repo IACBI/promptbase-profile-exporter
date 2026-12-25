@@ -62,9 +62,20 @@ class ProfilePathTests(unittest.TestCase):
     def test_a_username_given_bare_is_not_decoded(self):
         self.assertEqual(parse_profile_input("100%25"), "100%25")
 
+    def test_a_username_is_never_cut_or_refused_for_an_unusual_character(self):
+        for value, username in (
+            ("profile/foo;bar", "foo;bar"),
+            ("https://promptbase.com/profile/foo;bar?x=1", "foo;bar"),
+            ("profile/a%E2%80%8Db", "a\u200db"),
+            ("https://promptbase.com/profile/a%C2%A0b", "a\u00a0b"),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(parse_profile_input(value), username)
+
     def test_an_encoded_control_character_is_refused(self):
         # Decoded, it would let a profile URL start a new line of the log.
-        for value in ("profile/a%0A::error::x", "profile/a%1B[2J", "profile/a%E2%80%AEb"):
+        for value in ("profile/a%0A::error::x", "profile/a%1B[2J", "profile/a%E2%80%AEb",
+                      "profile/a%E2%80%A8b"):
             with self.subTest(value=value), \
                     self.assertRaisesRegex(PromptBaseError, "control character"):
                 parse_profile_input(value)

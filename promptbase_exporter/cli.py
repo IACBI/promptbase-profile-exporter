@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import codecs
 import math
 import os
 import sys
@@ -491,6 +492,7 @@ def export_profile(
             extra_fields=options.extra_fields,
             # --update-file rewrites this file, so an entry it would silently drop is an error.
             rewriting=args.update_file is not None,
+            writes_safe=args.csv_safe,
         )
         if diff_exit_code == EXIT_ERROR:
             # An operational failure (catalog load failed, or the requested diff
@@ -838,6 +840,7 @@ def handle_compare(
     quiet: bool,
     csv_safe: bool = False,
     rewriting: bool = False,
+    writes_safe: bool = False,
     extra_fields: Sequence[str] = (),
 ) -> int:
     """Compare the selected records with a catalog file; ``rewriting`` for --update-file.
@@ -845,9 +848,11 @@ def handle_compare(
     A rewrite is strict: a catalog with entries that are not records is refused, since
     the rewrite would drop them. A plain --compare only reads the file, so it skips them.
     A rewrite without an extra field the catalog has is allowed, with a warning.
+    ``csv_safe`` says how the catalog was written, ``writes_safe`` how this run writes.
     """
     try:
         previous_records = load_catalog(compare_path, csv_safe=csv_safe, strict=rewriting)
+        looks_safe = writes_safe and not csv_safe and _starts_with_bom(compare_path)
     except (OSError, ValueError) as exc:
         if rewriting:
             print(f"error: refusing to rewrite {compare_path}: {exc}", file=sys.stderr)
@@ -864,9 +869,20 @@ def handle_compare(
                 f"{', '.join(dropped)}. Use --extra-fields {keep} to keep them.",
                 file=sys.stderr,
             )
+        if looks_safe:
+            print(
+                f"warning: {compare_path} looks like a --csv-safe file. Add --compare-csv-safe "
+                "if it is one, or its protected cells compare as changed on every run.",
+                file=sys.stderr,
+            )
     filtered = filter_records(selected_records, modes[0])
     diff = compare_catalogs(previous_records, filtered)
     return _finish_diff(diff, diff_outputs, fail_on_diff, quiet=quiet)
+
+
+def _starts_with_bom(path: Path) -> bool:
+    with path.open("rb") as file:
+        return file.read(len(codecs.BOM_UTF8)) == codecs.BOM_UTF8
 
 
 def _finish_diff(

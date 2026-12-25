@@ -42,8 +42,8 @@ Pass several profiles to export each of them in one run. Each profile gets its
 own files, `--timestamp-filenames` stamps them all with the same time, and a
 profile that fails is reported without stopping the others (the run then exits
 with `1`). The same profile given twice, in any of the forms above, is exported once.
-Two usernames that lead to the same file name (`foo` and `foo_`, or on Windows `foo`
-and `Foo`) cannot share a run's output directory: the second is reported as an error
+Two usernames that lead to the same file name (`foo` and `foo_`, or on Windows and
+macOS `foo` and `Foo`) cannot share a run's output directory: the second is reported as an error
 rather than replacing the first one's export.
 
 ```bash
@@ -188,8 +188,8 @@ Creates clean, modern logo concepts.
 ```
 
 Markdown has the same limit as TXT: a description containing a line such as
-`## 2. Something`, a blank line, and then a line that starts with `- URL:` reads as
-another record, so the export fails its check and writes nothing.
+`## 2. Something`, a blank line, and then a line that starts with `- URL: ` and an
+address reads as another record, so the export fails its check and writes nothing.
 
 Titles and descriptions are written exactly as their author wrote them, so a Markdown catalog
 can contain raw HTML, links, and remote images (`![](https://...)`). GitHub sanitises
@@ -222,7 +222,9 @@ description that starts with `-` therefore gains an apostrophe in a `--csv-safe`
 file. Numeric columns are never changed. It is off by default so the
 CSV stays byte-for-byte faithful for scripts that parse it. Text that already
 has an apostrophe before one of those characters gets one more, so the
-escape is always reversible.
+escape is always reversible. In a file from 0.15.2 or earlier, which protected only the
+start of a cell, an apostrophe the author wrote between a `;` or a line break and one
+of those characters is taken for an escape and dropped when the file is read as safe.
 
 Catalogs are separated by commas. A CSV without a `title` column, such as one that
 Excel saved again with `;`, is refused when it is read back.
@@ -242,7 +244,9 @@ input, and never follows from how the new file is written:
 
 Without these flags a CSV is read verbatim, so a title that genuinely starts
 with `'=` is never misread. `--csv-safe` alone only protects the file being
-written.
+written. Always pass both when you keep a safe catalog up to date: otherwise every
+prompt with a protected cell, such as a description with `-` bullets, compares as
+changed on every run. `--update-file` warns when the file looks like a safe one.
 
 ```bash
 # refresh a safe catalog and keep it safe

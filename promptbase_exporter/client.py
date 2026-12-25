@@ -13,7 +13,7 @@ from collections.abc import Callable, Sequence
 from typing import Any, TypeVar
 
 from . import __version__
-from .console import printable
+from .console import _CONTROL_CHARACTERS, printable
 from .formatting import _storable
 from .models import EXTRA_FIELDS, ITEM_TYPES, Profile, PromptRecord
 
@@ -108,7 +108,7 @@ class PromptBaseError(RuntimeError):
     """Raised when PromptBase public data cannot be resolved."""
 
 
-# Hosts whose profile URLs are accepted. urlparse().hostname is already lowercased.
+# Hosts whose profile URLs are accepted. urlsplit().hostname is already lowercased.
 PROMPTBASE_HOSTS = frozenset({"promptbase.com", "www.promptbase.com"})
 
 
@@ -134,7 +134,8 @@ def _username(profile_input: str) -> str:
     elif raw.lstrip("/").lower().startswith("profile/"):
         raw = f"https://promptbase.com/{raw.lstrip('/')}"
     try:
-        parsed = urllib.parse.urlparse(raw)
+        # Not urlparse: it cuts "foo;bar" to "foo", another profile.
+        parsed = urllib.parse.urlsplit(raw)
     except ValueError as exc:  # e.g. an unclosed "[" read as an IPv6 address
         raise PromptBaseError(f"Not a valid profile URL: {exc}.") from None
 
@@ -150,7 +151,7 @@ def _username(profile_input: str) -> str:
         if len(path_parts) >= 2 and path_parts[0].lower() == "profile":
             username = urllib.parse.unquote(path_parts[1]).strip().lstrip("@")
             # "%0A" would otherwise put a line break in every message naming the profile.
-            if not username.isprintable():
+            if _CONTROL_CHARACTERS.search(username) or len(username.splitlines()) > 1:
                 raise PromptBaseError("Profile URL has a control character in the username.")
             return username
         raise PromptBaseError(
