@@ -12,6 +12,7 @@ from typing import Any
 from .console import printable
 from .formatting import (
     MARKDOWN_HEADINGS,
+    MARKDOWN_RECORD_START,
     UTF8_BOM,
     _atomic_write_text,
     csv_rows,
@@ -69,8 +70,9 @@ def load_catalog(
 
     A JSON or HTML catalog entry that is not a record (a number, ``null``) is
     skipped, unless ``strict`` is set: then it raises ValueError, so a caller
-    that must not lose data notices. The same holds for text in a TXT or Markdown
-    catalog that no record holds, which a reader would otherwise drop.
+    that must not lose data notices. The same holds for an object with neither a
+    title nor a slug, and for text in a TXT or Markdown catalog that no record
+    holds, which a reader would otherwise drop.
     """
     try:
         return _load_catalog(path, csv_safe, strict)
@@ -90,11 +92,7 @@ def _load_catalog(path: Path, csv_safe: bool, strict: bool) -> list[dict[str, An
             raise ValueError("JSON catalog must contain a list of records.")
         return _records(data, strict)
     if suffix in {".ndjson", ".jsonl"}:
-        return [
-            _normalize_record(item)
-            for item in load_ndjson_catalog_data(text, strict=strict)
-            if isinstance(item, dict)
-        ]
+        return _records(load_ndjson_catalog_data(text, strict=strict), strict)
     if suffix == ".csv":
         records = []
         for row in csv_rows(text):
@@ -106,7 +104,9 @@ def _load_catalog(path: Path, csv_safe: bool, strict: bool) -> list[dict[str, An
     if suffix in {".html", ".htm"}:
         return _records(load_html_catalog_data(text), strict)
     if suffix == ".txt":
-        records, skipped = scan_txt_catalog(text)
+        # A byte order mark hides the first record's header from the reader. Strict loading
+        # refuses the file for it, so nothing is rewritten from a guess about its encoding.
+        records, skipped = scan_txt_catalog(text if strict else text.removeprefix(UTF8_BOM))
         if strict and skipped:
             raise _outside_record_error(text, *skipped[0])
         return [_normalize_record(item) for item in records]
@@ -133,10 +133,6 @@ def _outside_record_error(text: str, offset: int, skipped: str) -> ValueError:
     return ValueError(message)
 
 
-# Where a Markdown record starts: a "## N." heading whose next line block opens the metadata.
-_MARKDOWN_RECORD_START = re.compile(r"(?m)^## \d+\. (?=.*\n\n- URL:)")
-
-
 def _markdown_text_outside_records(text: str) -> tuple[int, str] | None:
     """The first stretch before the first record that is not the writer's title line.
 
@@ -144,7 +140,7 @@ def _markdown_text_outside_records(text: str) -> tuple[int, str] | None:
     the text before the first record can fall outside. It may hold the one title line
     the writer puts there, and nothing else but blank lines.
     """
-    preamble = _MARKDOWN_RECORD_START.split(text, maxsplit=1)[0]
+    preamble = MARKDOWN_RECORD_START.split(text, maxsplit=1)[0]
     headings = set(MARKDOWN_HEADINGS)
     offset = 0
     for line in preamble.split("\n"):
@@ -163,6 +159,10 @@ def _records(data: list[Any], strict: bool) -> list[dict[str, Any]]:
         for number, item in enumerate(data, 1):
             if not isinstance(item, dict):
                 raise ValueError(f"entry {number} of the catalog is not a record")
+            if "title" not in item and "slug" not in item:
+                raise ValueError(
+                    f"entry {number} of the catalog has neither a title nor a slug"
+                )
     return [_normalize_record(item) for item in data if isinstance(item, dict)]
 
 
@@ -288,7 +288,7 @@ def write_diff_report(path: Path, diff: CatalogDiff) -> Path:
 
 
 def _parse_markdown_catalog(text: str) -> list[dict[str, str]]:
-    sections = _MARKDOWN_RECORD_START.split(text)
+    sections = MARKDOWN_RECORD_START.split(text)
     records: list[dict[str, str]] = []
     for section in sections[1:]:
         lines = section.splitlines()
@@ -329,14 +329,16 @@ def _normalize_record(record: dict[str, Any]) -> dict[str, Any]:
     normalized = dict(record)
     if "prompt_type" in normalized and "type" not in normalized:
         normalized["type"] = normalized["prompt_type"]
-    for key in ("title", "description", "slug"):
-        normalized[key] = str(normalized.get(key) or "").strip()
-    # Only normalize metadata the source actually has: whether a key is present
-    # is how comparison tells "this format does not record the field" (TXT)
-    # apart from "the field was cleared".
-    for key in ("type", "domain", "url"):
-        if key in normalized:
-            normalized[key] = str(normalized[key] or "").strip()
+    # Only normalize what the source actually has: whether a key is present is how
+    # comparison tells "this format does not record the field" (TXT) apart from "the
+    # field was cleared", and how pb-convert notices a missing column. A value that is
+    # not text stays as it is, for pb-convert to refuse; a comparison reads it as text.
+    for key in ("title", "description", "slug", "type", "domain", "url"):
+        value = normalized.get(key)
+        if isinstance(value, str):
+            normalized[key] = value.strip()
+        elif key in normalized and value is None:
+            normalized[key] = ""
     return normalized
 
 
@@ -640,7 +642,8 @@ def _describe_change(field: str, previous: Any, current: Any) -> str:
         after = len(_comparable_value(current))
         return f"{before} -> {after} characters"
     if field in NUMERIC_COMPARE_FIELDS:
-        return f"{_comparable_number(previous)} -> {_comparable_number(current)}"
+        old, new = _comparable_number(previous), _comparable_number(current)
+        return f"{old or '(empty)'} -> {new or '(empty)'}"
     return f"{_quoted(previous)} -> {_quoted(current)}"
 
 

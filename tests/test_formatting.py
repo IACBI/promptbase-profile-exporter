@@ -932,6 +932,30 @@ class TxtScanTests(unittest.TestCase):
                 self.assertEqual(skipped, [])
 
 
+class TxtRunOnTitleTests(unittest.TestCase):
+    """A description's own numbered Title: line that runs into the next record."""
+
+    DESCRIPTION = "Use this layout:\n2.\nTitle: your title"
+
+    def _content(self, *descriptions):
+        return format_records(
+            [PromptRecord(f"T{n}", text, f"t{n}", "gpt", "text", 9 - n, 1.0)
+             for n, text in enumerate(descriptions)],
+            "txt",
+        )
+
+    def test_a_title_that_swallows_the_next_record_fails_the_check(self):
+        content = self._content(self.DESCRIPTION, "second")
+        # The count alone is right, but the second record is read back wrong.
+        self.assertEqual(len(parse_txt_catalog(content)), 2)
+        with self.assertRaisesRegex(ValueError, "line 6 .*Title: line"):
+            count_rendered_records(content, "txt")
+
+    def test_ordinary_descriptions_still_pass(self):
+        content = self._content("1.\nFirst step\n2.\nSecond", "Title: not a record", "")
+        self.assertEqual(count_rendered_records(content, "txt"), 3)
+
+
 class CsvSafeSeparatorTests(unittest.TestCase):
     """Where the list separator is ";", Excel splits our comma CSV on ";" and at the line
     breaks inside a quoted cell, so a formula after either is as live as one at the start."""

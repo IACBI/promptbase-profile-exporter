@@ -212,6 +212,9 @@ CSV stays byte-for-byte faithful for scripts that parse it. Text that already
 has an apostrophe before one of those characters gets one more, so the
 escape is always reversible.
 
+Catalogs are separated by commas. A CSV without a `title` column, such as one that
+Excel saved again with `;`, is refused when it is read back.
+
 A `--csv-safe` file also starts with a UTF-8 byte order mark (BOM), which
 Excel needs to open a UTF-8 CSV with the right encoding; Python scripts should
 read it with `encoding="utf-8-sig"`.
@@ -541,7 +544,7 @@ The result is the file a direct export would have written: a converted catalog
 matches an exported one byte for byte, including extra fields and bundle or
 app catalogs.
 
-- **Sources:** JSON, CSV, and HTML catalogs, which keep every field. A TXT or
+- **Sources:** JSON, CSV, HTML, and NDJSON catalogs, which keep every field. A TXT or
   Markdown catalog is refused: it lacks columns such as downloads and rating,
   and filling them in would mean inventing values. Export again from
   PromptBase instead. Converting *to* TXT or Markdown is fine; TXT keeps only a
@@ -550,7 +553,7 @@ app catalogs.
   the target format can hold them. Once a source has an extra field, every record
   must have it; a missing or empty value stops the conversion.
 - **No guessing:** a missing column, an empty number, a value of the wrong type
-  (a boolean where a number belongs), an entry that is not a record, or an
+  (a boolean where a number belongs, a list where text belongs), an entry that is not a record, or an
   unreadable value stops the conversion with the record's position, and nothing
   is written.
 - **Safety:** it never overwrites the source, and it refuses to replace another

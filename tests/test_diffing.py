@@ -1044,5 +1044,64 @@ class ListingKindUnificationTests(unittest.TestCase):
             self.assertEqual(load_catalog(path)[0]["slug"], "")
 
 
+class ReaderAgreementTests(unittest.TestCase):
+    def test_markdown_reader_and_count_agree_on_what_starts_a_record(self):
+        # Without the space after "URL:" the count saw text and the reader saw a record.
+        item = record("Real", "Intro\n\n## 2. Fake\n\n- URL:none\n\nbody")
+        text = format_records([item], "markdown")
+        self.assertEqual(count_records_in_text(text, "markdown"), 1)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "c.md"
+            path.write_text(text, encoding="utf-8")
+            loaded = load_catalog(path)
+        self.assertEqual([r["title"] for r in loaded], ["Real"])
+        self.assertFalse(compare_catalogs(loaded, [item]).has_changes)
+
+    def test_a_txt_catalog_saved_with_a_byte_order_mark_keeps_its_first_record(self):
+        records = [record("One", "a"), record("Two", "b")]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "c.txt"
+            path.write_text("\ufeff" + format_records(records, "txt"), encoding="utf-8")
+            loaded = load_catalog(path)
+        self.assertEqual([r["title"] for r in loaded], ["One", "Two"])
+
+    def test_a_cleared_price_is_labelled_like_any_other_empty_value(self):
+        diff = compare_catalog_records([row("A", slug="a", price="4.99")],
+                                       [row("A", slug="a", price="")])
+        self.assertIn("  - price: 4.99 -> (empty)\n", format_diff_report(diff))
+
+
+class ForeignFileTests(unittest.TestCase):
+    """A file that is not a catalog must not compare as unchanged, or be rewritten as one."""
+
+    def _load(self, name, text, *, strict=False):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / name
+            path.write_text(text, encoding="utf-8")
+            return load_catalog(path, strict=strict)
+
+    def test_a_csv_without_a_title_column_is_refused(self):
+        for text in ("title;slug\nA;a\n", "\ufefftitle;slug\n", "name,phone\nAda,1\n"):
+            for strict in (False, True):
+                with self.subTest(text=text, strict=strict), \
+                        self.assertRaisesRegex(ValueError, "no title column.*comma"):
+                    self._load("c.csv", text, strict=strict)
+
+    def test_empty_and_older_csv_catalogs_still_load(self):
+        for text in ("", "\n", "title\n"):
+            self.assertEqual(self._load("c.csv", text, strict=True), [])
+        # The columns of the first version that wrote CSV.
+        old = "title,description,slug,url,type,domain,created\nA,d,a,u,gpt,text,1\n"
+        self.assertEqual(self._load("c.csv", old, strict=True)[0]["slug"], "a")
+
+    def test_json_records_without_title_and_slug_are_refused_only_when_strict(self):
+        for name, text in (("c.json", '[{"title": "A"}, {"name": "x"}]'),
+                           ("c.ndjson", '{"slug": "a"}\n{"name": "x"}\n')):
+            with self.subTest(name):
+                self.assertEqual(len(self._load(name, text)), 2)
+                with self.assertRaisesRegex(ValueError, "entry 2 .*neither a title nor a slug"):
+                    self._load(name, text, strict=True)
+
+
 if __name__ == "__main__":
     unittest.main()
