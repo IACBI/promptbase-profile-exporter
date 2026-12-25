@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- Docs: the README says that Python 3.10, past its end of life since October 2026, still
+  works until a future minor release, and that a catalog is checked before it is written.
+  The workflow examples in `docs/github-action.md` pin the current action releases.
 - `--dry-run` now makes the comparison and the read-back check of a real run: with `--compare`
   or `--update-file` it prints the report and exits with `2` under `--fail-on-diff`, and it
   fails where the real run would. It still writes nothing, a `--diff-output` report included.

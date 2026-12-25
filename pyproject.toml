@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "promptbase-profile-exporter"
 version = "0.15.2"
-description = "Export public PromptBase profile prompts into TXT, Markdown, JSON, and CSV catalogs."
+description = "Export public PromptBase profile prompts into TXT, Markdown, JSON, NDJSON, CSV, and HTML catalogs."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"

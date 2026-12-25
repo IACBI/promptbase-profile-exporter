@@ -22,7 +22,7 @@ Scope and what to verify:
   any new path handling for traversal and for serving non-export files.
 - Every response sets the security headers (`_send`); new endpoints keep
   equivalent protections (nosniff, CSP, frame/referrer policy).
-- All user-controlled values echoed into HTML go through `_h(...)` (no unescaped
+- All user-controlled values echoed into HTML go through `escape_html(...)` (no unescaped
   interpolation → no XSS). Form size is still bounded (`MAX_FORM_BYTES`).
 
 **`client.py` (outbound requests):**
