@@ -1136,8 +1136,15 @@ class PromptBaseWebHandler(BaseHTTPRequestHandler):
             self._send_download(source, size, candidate.name, content_type)
 
     def do_POST(self) -> None:
+        try:
+            self._route_post()
+        except _CLIENT_DISCONNECT_ERRORS:  # as in do_GET
+            self.close_connection = True
+
+    def _route_post(self) -> None:
         path = urllib.parse.urlparse(self.path).path
         if path != "/export":
+            self._discard_body()
             self._send_text("not found\n", status=404)
             return
 
@@ -1145,6 +1152,7 @@ class PromptBaseWebHandler(BaseHTTPRequestHandler):
         # reject cross-origin (CSRF) and rebound-DNS requests before doing any work.
         rejection = self._reject_unsafe_request()
         if rejection is not None:
+            self._discard_body()
             self._send_text(f"{rejection}\n", status=403)
             return
 
@@ -1175,11 +1183,7 @@ class PromptBaseWebHandler(BaseHTTPRequestHandler):
                 state, error=f"Unexpected error ({type(exc).__name__})."
             )
 
-        try:
-            self._send_html(page, status=status)
-        except _CLIENT_DISCONNECT_ERRORS:
-            # The client went away; there is no one left to answer.
-            self.close_connection = True
+        self._send_html(page, status=status)
 
     def _exposed(self) -> bool:
         address = self.server.server_address
@@ -1267,6 +1271,23 @@ class PromptBaseWebHandler(BaseHTTPRequestHandler):
         if origin is not None and not self._origin_allowed(origin):
             return "Cross-origin requests are not allowed."
         return None
+
+    def _discard_body(self) -> None:
+        """Read the body of a request that is about to be refused.
+
+        Closing a socket with unread data resets the connection on Windows, and the
+        client can lose the response. A failed read (a stalled client hits ``timeout``)
+        changes nothing: the refusal is sent either way.
+        """
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            return
+        if 0 < length <= MAX_FORM_BYTES:
+            try:
+                self.rfile.read(length)
+            except OSError:
+                self.close_connection = True
 
     def _read_form(self) -> Mapping[str, list[str]]:
         try:

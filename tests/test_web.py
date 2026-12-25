@@ -1059,6 +1059,67 @@ class ClientDisconnectTests(unittest.TestCase):
         self.assertEqual(handler._send_html.call_count, 1)
 
 
+class RefusedPostBodyTests(unittest.TestCase):
+    """A refused POST is answered only after its body is read.
+
+    Closing a socket with unread data resets the connection on Windows, and the client
+    can lose the response.
+    """
+
+    CROSS_SITE = {"Host": "127.0.0.1:8765", "Sec-Fetch-Site": "cross-site"}
+
+    def _post(self, length, *, path="/export", read_error=None, send_error=None):
+        """Run do_POST on a refused request; return what it did, in order."""
+        handler = _make_handler({**self.CROSS_SITE, "Content-Length": length})
+        handler.path = path
+        handler.close_connection = False
+        events = []
+
+        def read(size):
+            events.append(("read", size))
+            if read_error is not None:
+                raise read_error
+            return b"x" * size
+
+        def send(_body, *, status):
+            events.append(("sent", status))
+            if send_error is not None:
+                raise send_error
+
+        handler.rfile = MagicMock()
+        handler.rfile.read.side_effect = read
+        handler._send_text = send
+        handler.do_POST()
+        return events, handler
+
+    def test_the_body_is_read_before_the_refusal(self):
+        for path, status in (("/export", 403), ("/nope", 404)):
+            for length in (1, MAX_FORM_BYTES):
+                with self.subTest(path=path, length=length):
+                    events, _ = self._post(str(length), path=path)
+                    self.assertEqual(events, [("read", length), ("sent", status)])
+
+    def test_a_large_missing_or_malformed_length_reads_nothing(self):
+        for length in (str(MAX_FORM_BYTES + 1), "0", "", "-1", "abc"):
+            with self.subTest(length=length):
+                self.assertEqual(self._post(length)[0], [("sent", 403)])
+
+    def test_the_refusal_does_not_depend_on_reading_the_body(self):
+        for error in (TimeoutError("timed out"), ConnectionResetError(104, "reset"),
+                      OSError("cannot read from timed out object")):
+            with self.subTest(error=type(error).__name__):
+                events, handler = self._post("5", read_error=error)
+                self.assertEqual(events, [("read", 5), ("sent", 403)])
+                self.assertTrue(handler.close_connection)
+
+    def test_a_client_that_left_is_closed_quietly(self):
+        gone = ConnectionResetError(104, "Connection reset")
+        for path in ("/export", "/nope"):
+            with self.subTest(path=path):
+                _, handler = self._post("5", path=path, read_error=gone, send_error=gone)
+                self.assertTrue(handler.close_connection)
+
+
 class GetDisconnectTests(unittest.TestCase):
     """A client that drops mid-response on a GET is closed quietly, not raised."""
 
