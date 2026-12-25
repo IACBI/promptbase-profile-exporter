@@ -22,8 +22,8 @@ All notable changes to this project will be documented in this file.
   browser that sends no `Sec-Fetch-Site`.
 - Opening `/export` directly, for example from a restored tab, goes back to the form instead
   of showing "not found".
-- A request the web UI refuses gets its error response reliably on Windows, instead of
-  sometimes a connection reset.
+- A form of normal size that the web UI refuses gets its error response on Windows, where
+  the connection was sometimes reset instead.
 - The web UI's error for an unsupported comparison catalog, and its docs, list NDJSON among
   the readable formats.
 

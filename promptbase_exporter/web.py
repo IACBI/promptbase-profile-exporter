@@ -559,7 +559,7 @@ def run_export(
                 if written_count != len(filtered):
                     raise WebInputError(
                         f"Validation failed for {_shown_path(output_path)}: "
-                        f"expected {len(filtered)}, wrote {written_count}."
+                        f"expected {len(filtered)}, found {written_count}."
                     )
                 pending.append((mode, output_path, content, written_count))
             for mode, output_path, content, written_count in pending:
