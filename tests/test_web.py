@@ -1261,7 +1261,7 @@ class LiveHostHeaderTests(unittest.TestCase):
         """Status of a real request for /download (no file, so 400 means the host passed)."""
         with _make_server(bind, 0) as server:
             port = server.server_address[1]
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
             thread.start()
             try:
                 conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)

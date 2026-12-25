@@ -189,7 +189,7 @@ class LiveServerCase(unittest.TestCase):
     def setUp(self):
         self.server = web._make_server("127.0.0.1", 0)
         self.port = self.server.server_address[1]
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread = threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True)
         self.thread.start()
         self.addCleanup(self.thread.join, 5)
         self.addCleanup(self.server.server_close)
