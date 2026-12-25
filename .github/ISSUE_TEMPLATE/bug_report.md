@@ -27,7 +27,7 @@ What happened instead?
 ## Environment
 
 - OS:
-- Surface (CLI, pb-diff, web UI, or GitHub Action):
+- Surface (pb, pb-web, pb-diff, pb-convert, pb-history, or GitHub Action):
 - Python version:
 - Exporter version (`pb --version`):
 

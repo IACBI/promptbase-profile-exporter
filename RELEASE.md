@@ -69,8 +69,8 @@ rm notes.md
 
 Publishing the release starts the `release` workflow: it builds the sdist and wheel
 from the tag, checks that their version matches the tag, records a signed build
-provenance attestation, and attaches both files to the release. Confirm it passed
-and that the files are there:
+provenance attestation, and attaches both files and the signed Sigstore bundle to the
+release. Confirm it passed and that the files are there:
 
 ```bash
 gh run list --workflow release --limit 1
