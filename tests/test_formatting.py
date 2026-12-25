@@ -989,5 +989,16 @@ class CsvSafeSeparatorTests(unittest.TestCase):
         self.assertLess(time.perf_counter() - started, 5)  # quadratic takes minutes
 
 
+class EscapeMarkdownAddressTests(unittest.TestCase):
+    def test_bare_addresses_are_escaped_where_github_would_link_them(self):
+        self.assertEqual(
+            escape_markdown("Go to https://a.example/x or WWW.b.example now"),
+            r"Go to https\://a.example/x or WWW\.b.example now",
+        )
+
+    def test_other_colons_and_dots_stay_readable(self):
+        self.assertEqual(escape_markdown("Ratio 3:2, v1.5 e.g. a://"), r"Ratio 3:2, v1.5 e.g. a\://")
+
+
 if __name__ == "__main__":
     unittest.main()

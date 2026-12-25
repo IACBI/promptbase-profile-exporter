@@ -255,7 +255,8 @@ def _markdown_extra_lines(record: PromptRecord, extra_fields: Sequence[str]) -> 
     return lines
 
 
-_MARKDOWN_SPECIAL = re.compile(r"([\\`*_\[\]<>&|~!#])")
+# The last two are where GitHub would start a link from bare text: "://" and "www.".
+_MARKDOWN_SPECIAL = re.compile(r"([\\`*_\[\]<>&|~!#]|:(?=//)|(?<=\bwww)\.)", re.IGNORECASE)
 
 
 def escape_markdown(text: object) -> str:
@@ -264,7 +265,9 @@ def escape_markdown(text: object) -> str:
     Whitespace, newlines included, collapses to single spaces, so a title cannot
     start a heading or a new block. Backslash-escaping ``<`` and ``&`` keeps it from
     becoming raw HTML (``<!--`` would hide everything after it on GitHub), and the
-    brackets keep it from becoming a link, in renderers that allow either.
+    brackets keep it from becoming a link, in renderers that allow either. A bare web
+    address is escaped too, but a renderer may still link it, and GitHub links an e-mail
+    address or a mention however it is escaped; such a link shows its real target.
     """
     return _MARKDOWN_SPECIAL.sub(r"\\\1", printable(text))
 

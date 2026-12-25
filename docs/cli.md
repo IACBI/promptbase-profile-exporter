@@ -614,7 +614,8 @@ pb-history compare --db history.sqlite --days 7      # every profile in the file
   keeps the file in the Actions cache and puts each report on the run's summary page.
 - **Safe to keep around:** every value is stored through parameterised queries and
   every value in a report is escaped (HTML) or backslash-escaped so that a title
-  cannot become raw HTML or a link (Markdown). The file has a format version and
+  cannot become raw HTML or a link that hides its target (Markdown); a renderer may
+  still link an address that a title spells out. The file has a format version and
   its tables are checked against the expected columns, so a file that is not a
   `pb-history` file is refused and left untouched, and a newer format is refused rather than misread.
 - **Reports stay fast as the history grows:** each snapshot stores its counter totals
