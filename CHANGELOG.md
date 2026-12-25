@@ -4,6 +4,42 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Changed
+
+- `--csv-safe` also protects a `=`, `+`, `-`, or `@` that follows a `;` or a line break inside
+  a cell. Excel splits a CSV there where the system's list separator is `;`, so such text
+  could still run as a formula. Bullet lines that start with `-` gain an apostrophe in a safe
+  CSV; reading it back as safe restores them.
+- A CSV without a `title` column (another program's file, or a catalog Excel saved with `;`)
+  is refused by `--compare`, `--update-file`, and `pb-diff` instead of comparing as unchanged
+  or being overwritten. `--update-file` also refuses JSON, NDJSON, and HTML records with
+  neither a title nor a slug.
+- `pb-convert` stops at text or tags of the wrong type instead of converting them to text or
+  dropping them.
+- Comparing catalogs is two to four times faster and uses about a third of the memory when
+  listings have their own slugs.
+- Bare `https://` and `www.` addresses in titles are escaped in Markdown reports.
+
+### Fixed
+
+- `pb-convert` reports a missing `title`, `description`, or `slug` column instead of writing
+  an empty value and a URL without a slug.
+- `pb-history report` and `compare` refuse to write their output over the `--db` file.
+- `pb-history` shows a rating change without floating-point noise (`+0.05`, not
+  `+0.04999999999999982`), and rounds the oldest snapshot's age down in the "no snapshot is N
+  days older" error.
+- A counter too large for the history file is an error for that profile only; the other
+  profiles are still recorded.
+- A TXT export whose description would run into the next record is refused instead of being
+  written and reported as changed on every later run.
+- `pb-diff` and `--compare` no longer lose the first record of a TXT catalog saved with a
+  byte order mark, or read an extra Markdown record from a description that holds `- URL:`
+  without a space.
+- A diff report shows a cleared price as `(empty)`.
+- On Windows, a failed write over a read-only file no longer leaves a hidden `.tmp` file
+  behind.
+- Docs: `pb-convert` reads NDJSON too, and a renamed profile starts a separate history.
+
 ## 0.15.2 - 2026-11-02
 
 ### Changed

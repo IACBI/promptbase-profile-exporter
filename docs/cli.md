@@ -553,8 +553,8 @@ app catalogs.
   the target format can hold them. Once a source has an extra field, every record
   must have it; a missing or empty value stops the conversion.
 - **No guessing:** a missing column, an empty number, a value of the wrong type
-  (a boolean where a number belongs, a list where text belongs), an entry that is not a record, or an
-  unreadable value stops the conversion with the record's position, and nothing
+  (a boolean where a number belongs, a list where text belongs), an entry that is not
+  a record, or an unreadable value stops the conversion with the record's position, and nothing
   is written.
 - **Safety:** it never overwrites the source, and it refuses to replace another
   existing file unless you pass `--overwrite`; the write is atomic. The result is
@@ -668,7 +668,7 @@ pb @acb --quiet          # print nothing except errors
 | `--min-rating` | none | Keep prompts rated at or above this value. |
 | `--limit` | none | Keep only the first N prompts after filtering and sorting, before `--mode` splits them. |
 | `--extra-fields` | none | Include extra fields, comma-separated or `all`: `tags`, `engine`, `nsfw`, `featured`, `updated`, `last_sale`, `unique_sales`. Not for `txt`. |
-| `--csv-safe` | off | Prefix CSV text cells starting with `=`, `+`, `-`, or `@` with `'` so spreadsheets do not run them. Needs CSV output. |
+| `--csv-safe` | off | Put `'` before `=`, `+`, `-`, or `@` at the start of a CSV text cell, or after a `;` or line break inside one, so spreadsheets do not run it. Needs CSV output. |
 | `--compare-csv-safe` | off | Read the CSV `--compare` / `--update-file` catalog as written with `--csv-safe`. Independent of `--csv-safe`. |
 | `--allow-missing-descriptions` | off | Write files even if some prompt descriptions are missing. |
 | `--timestamp-filenames` | off | Append `_YYYYMMDD_HHMMSS` to generated filenames. |
@@ -677,7 +677,7 @@ pb @acb --quiet          # print nothing except errors
 | `--compare` | none | Compare against an existing JSON, CSV, TXT, Markdown, or HTML catalog. |
 | `--diff-output` | none | Also write the comparison report to this path: JSON for `.json`, Markdown otherwise. Repeatable. Needs `--compare` or `--update-file`. |
 | `--fail-on-diff` | off | Exit with code `2` when the comparison finds changes. |
-| `--update-file` | none | Compare against an existing catalog and rewrite it in place. The rewrite is atomic, so a failed write leaves the old catalog intact. Refuses (exit 1) a catalog with entries that are not records, or with TXT or Markdown text outside any record. Needs `--mode all`, `text`, or `image`. |
+| `--update-file` | none | Compare against an existing catalog and rewrite it in place. The rewrite is atomic, so a failed write leaves the old catalog intact. Refuses (exit 1) a catalog with entries that are not records or have neither a title nor a slug, a CSV without a `title` column, or TXT or Markdown text outside any record. Needs `--mode all`, `text`, or `image`. |
 | `--dry-run` | off | Fetch, filter, and validate without writing files. |
 | `--list-domains` | off | Print domain counts after filters, then exit. |
 | `--list-types` | off | Print PromptBase type counts after filters, then exit. |
