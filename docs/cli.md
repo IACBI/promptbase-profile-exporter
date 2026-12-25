@@ -650,7 +650,8 @@ pb-history compare --db history.sqlite --days 7      # every profile in the file
 
 Exit codes: `0` on success, `1` for an error, such as a missing file, fewer than
 two snapshots, or a profile that could not be fetched (the others are still
-recorded), and `2` when an `--alert` rule fired.
+recorded), and `2` when an `--alert` rule fired. A [usage error](#exit-codes) exits
+with `2` as well, with a `usage:` line on stderr.
 
 ## Inspecting without writing
 
@@ -717,13 +718,22 @@ The web UI command, `pb-web` (`promptbase-export-web`), is described in
 | Code | Meaning |
 | --- | --- |
 | `0` | Success, including a comparison that found no differences. |
-| `1` | Error (for a multi-profile run: in any of the profiles): invalid options, profile not found, no matching prompts, missing descriptions (without `--allow-missing-descriptions`), a network failure, or a write/validation failure. |
-| `2` | `--fail-on-diff` was set and the comparison found added, removed, or changed prompts. |
+| `1` | Error (for a multi-profile run: in any of the profiles): an option value or combination the exporter refuses, a problem in the `--config` file, profile not found, no matching prompts, missing descriptions (without `--allow-missing-descriptions`), a network failure, or a write/validation failure. |
+| `2` | `--fail-on-diff` was set and the comparison found added, removed, or changed prompts. Also a usage error on the command line, see below. |
 
-Codes `1` and `2` never overlap: an operational failure is never reported as
-drift, so a pipeline can treat `2` as "catalog changed" with confidence. The
-GitHub Action exposes this through its `fail-on-diff` input and its
-`exit-code` and `has-changes` outputs. `pb-diff` uses the same codes.
+A usage error is one the argument parser finds: an unknown option, a missing value or
+argument, a value of the wrong type or outside its choices, or two options that exclude
+each other. The run stops before anything is fetched, prints a `usage:` line on stderr,
+and writes no diff report. Values the exporter checks itself, such as `--limit 0`, exit
+with `1`, as does every failure after that (network, catalog, or write), so once a
+command line is known to be valid, `2` means that the catalog changed.
+
+A pipeline whose options vary can tell the two apart by the `--diff-output` report: it is
+written only after a comparison, so delete an old one first, then read `2` without a
+report as a usage error. (A dry run never writes a report; there, look for the `usage:`
+line.) The GitHub Action exposes the result through its `fail-on-diff` input and its
+`exit-code` and `has-changes` outputs, and sets `has-changes` only when a report was
+written. `pb-diff` uses the same codes.
 
 ## Validation and safety checks
 

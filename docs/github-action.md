@@ -374,7 +374,7 @@ Before the first run, set the repository's Pages source to **GitHub Actions**
 | --- | --- |
 | `output-dir` | Directory containing the generated export files (echoes the `output-dir` input). |
 | `artifact-name` | Name of the uploaded artifact (echoes the `artifact-name` input). |
-| `exit-code` | Exit code of the exporter: `0` success, `1` error, `2` changes found with `fail-on-diff`. |
+| `exit-code` | Exit code of the exporter: `0` success, `1` error, `2` changes found with `fail-on-diff`, or a usage error such as an input value outside its choices, in which case `has-changes` is not set. |
 | `has-changes` | With `compare` or `update-file`: `true` when the catalog changed, otherwise `false`. |
 | `added`, `removed`, `changed`, `unchanged` | With `compare` or `update-file`: the number of prompts in each group. |
 | `diff-json` | With `compare` or `update-file`: path of the machine-readable JSON diff report. |
