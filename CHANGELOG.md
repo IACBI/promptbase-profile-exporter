@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+## 0.16.0 - 2026-12-31
+
 ### Added
 
 - Themes: `daylight`, `sage`, `midnight`, `graphite`, and `lamplight`, or `system` to follow
