@@ -113,7 +113,7 @@ by default.
 To export on a schedule, use the GitHub Action:
 
 ```yaml
-- uses: IACBI/promptbase-profile-exporter@v0.15.3
+- uses: IACBI/promptbase-profile-exporter@v0.16.0
   with:
     profile-url: https://promptbase.com/profile/acb
     format: markdown
@@ -276,7 +276,7 @@ Dışa aktarımı belirli aralıklarla çalıştırmak için GitHub Action'ı
 kullanabilirsiniz:
 
 ```yaml
-- uses: IACBI/promptbase-profile-exporter@v0.15.3
+- uses: IACBI/promptbase-profile-exporter@v0.16.0
   with:
     profile-url: https://promptbase.com/profile/acb
     format: markdown
