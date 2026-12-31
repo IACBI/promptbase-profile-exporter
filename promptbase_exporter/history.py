@@ -789,7 +789,7 @@ def _heading(report: Report) -> str:
 def render_markdown(report: Report) -> str:
     kind = ITEM_TYPE_PLURALS[report.item_type]
     lines = [
-        f"# PromptBase trends: {_heading(report)}",
+        f"# PromptBase trends: {_cell(_heading(report))}",
         "",
         f"From snapshot {report.baseline.id} ({report.baseline.taken_at.isoformat()}) to snapshot "
         f"{report.latest.id} ({report.latest.taken_at.isoformat()}): "

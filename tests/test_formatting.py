@@ -799,6 +799,9 @@ class ItemTypeFormattingTests(unittest.TestCase):
 
     def test_filenames_name_the_kind(self):
         self.assertEqual(expected_filename("acb", "all", "json"), "acb_all_prompts.json")
+        # Nothing of these names survives, and the web UI serves no file called "_all_…".
+        for username in ("日本語", "___"):
+            self.assertEqual(expected_filename(username, "all", "json"), "profile_all_prompts.json")
         self.assertEqual(
             expected_filename("acb", "text", "csv", "bundle"), "acb_text_bundles.csv"
         )

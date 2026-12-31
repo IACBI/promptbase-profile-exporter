@@ -375,8 +375,9 @@ still compare the same fields as before.
 
 ## Filtering and sorting
 
-Filters narrow the prompt set first, then the result is sorted and limited, and
-`--mode` decides which files it goes into.
+Filters narrow the prompt set first, and `--mode text` or `--mode image` keeps only
+that kind. The result is then sorted and limited, and in `split` mode divided into
+the three files. A run that nothing matches ends with an error and writes nothing.
 
 ```bash
 pb @acb --type claude --mode text               # only Claude text prompts

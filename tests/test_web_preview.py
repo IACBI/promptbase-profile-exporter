@@ -81,21 +81,15 @@ class RunPreviewTests(unittest.TestCase):
         self.assertEqual((preview.total_records, preview.selected_records), (3, 1))
 
     def test_one_mode_lists_only_the_kind_it_writes(self):
-        for mode, titles in (("text", ["Middle", "Oldest"]), ("image", ["Newest"])):
+        cases = (("text", ["Middle", "Oldest"], 1), ("image", ["Newest"], 0))
+        for mode, titles, missing in cases:
             with self.subTest(mode):
                 preview = run_preview(
                     ExportRequest(profile_input="acb", mode=mode), fetcher=fetcher_for(RECORDS)
                 )
                 self.assertEqual([row.title for row in preview.rows], titles)
                 self.assertEqual(preview.selected_records, len(titles))
-                # An export stops on this one in either mode.
-                self.assertEqual(preview.without_description, 1)
-
-    def test_a_kind_the_profile_does_not_have_previews_as_none(self):
-        request = ExportRequest(profile_input="acb", mode="image")
-        preview = run_preview(request, fetcher=fetcher_for(RECORDS[1:]))
-        self.assertEqual((preview.selected_records, preview.rows), (0, ()))
-        self.assertIn("0 selected from", render_form(preview=preview))
+                self.assertEqual(preview.without_description, missing)
 
     def test_only_the_first_rows_are_listed_but_the_counts_cover_everything(self):
         many = [
@@ -109,6 +103,8 @@ class RunPreviewTests(unittest.TestCase):
         cases = [
             (ExportRequest(profile_input="acb"), [], "No approved prompts found for @acb"),
             (ExportRequest(profile_input="acb", domain="video"), RECORDS,
+             "No prompts matched the selected filters"),
+            (ExportRequest(profile_input="acb", mode="image"), RECORDS[1:],
              "No prompts matched the selected filters"),
             (ExportRequest(profile_input="acb"), [RECORDS[2], RECORDS[0]], "not sorted newest"),
         ]

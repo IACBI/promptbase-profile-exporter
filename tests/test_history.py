@@ -4,6 +4,7 @@ import sqlite3
 import threading
 import unittest
 from contextlib import closing, redirect_stderr, redirect_stdout
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -318,6 +319,12 @@ class RenderTests(unittest.TestCase):
         text = history.render_markdown(self.make(title="evil | title\nwith newline"))
         self.assertIn("evil \\| title with newline", text)
         self.assertNotIn("\nwith newline", text)
+
+    def test_markdown_heading_shows_the_username_as_written(self):
+        report = replace(self.make(), profile="ai_prompt_studio")
+        self.assertIn(
+            r"# PromptBase trends: @ai\_prompt\_studio (prompts)", history.render_markdown(report)
+        )
 
     def test_markdown_titles_cannot_become_html_or_links(self):
         title = '<img src=x onerror=alert(1)> [click](javascript:alert(1)) *bold* & more'

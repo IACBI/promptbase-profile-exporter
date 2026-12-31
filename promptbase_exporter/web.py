@@ -447,10 +447,6 @@ def run_preview(
 ) -> WebPreview:
     """List what an export request would select, writing nothing."""
     profile, records, selected_records = _fetch_selection(request, fetcher)
-    # An export checks both kinds for descriptions, whichever of them it writes.
-    missing_count = len(without_description(selected_records))
-    if request.mode != "split":
-        selected_records = filter_records(selected_records, request.mode)
     image_count = len(filter_records(selected_records, "image"))
     text_count = len(filter_records(selected_records, "text"))
     return WebPreview(
@@ -461,7 +457,7 @@ def run_preview(
         text_records=text_count,
         image_records=image_count,
         other_records=len(selected_records) - image_count - text_count,
-        without_description=missing_count,
+        without_description=len(without_description(selected_records)),
         rows=tuple(
             PreviewRow(
                 title=" ".join(record.title.split()),

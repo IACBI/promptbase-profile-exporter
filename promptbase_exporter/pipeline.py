@@ -22,9 +22,9 @@ class Selection:
     """Which records to keep, and in what order.
 
     ``price`` is ``"all"``, ``"free"``, or ``"paid"``. The created bounds are
-    epoch milliseconds, inclusive. ``mode`` matters only to ``limit``: a run that writes
-    one kind (``"text"`` or ``"image"``) counts that kind, while ``"split"`` limits the
-    whole selection before it is divided.
+    epoch milliseconds, inclusive. ``mode`` keeps the one kind a ``"text"`` or ``"image"``
+    run writes, before ``limit`` counts, while ``"split"`` limits the whole selection
+    before it is divided.
     """
 
     domains: frozenset[str] = frozenset()
@@ -56,9 +56,9 @@ class Selection:
             min_rating=self.min_rating,
         )
         selected = sort_records(selected, self.sort)
+        if self.mode != "split":
+            selected = filter_records(selected, self.mode)
         if self.limit is not None:
-            if self.mode != "split":
-                selected = filter_records(selected, self.mode)
             selected = selected[: self.limit]
         return selected
 

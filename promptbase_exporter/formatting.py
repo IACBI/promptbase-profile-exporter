@@ -749,7 +749,7 @@ def format_records(
 
 
 def _safe_username(username: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_.-]+", "_", username).strip("_")
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", username).strip("_") or "profile"
 
 
 def expected_filename(

@@ -24,8 +24,10 @@ All notable changes to this project will be documented in this file.
   next export**; `--compare` and `--update-file` still read older ones.
 - The `pb-history` HTML reports and the project site use the same colours and type, and a
   report gives its snapshot times as `2026-12-31 12:00 UTC`.
-- `--limit` with `--mode text` or `--mode image` counts prompts of that kind. The limit used to
-  be taken from both kinds first, so `--mode text --limit 10` could write fewer than ten.
+- With `--mode text` or `--mode image`, everything is about prompts of that kind: `--limit 10`
+  gives ten of them, the summary and the web preview count only them, and a prompt of the
+  other kind without a description no longer stops the export. If the profile has none of
+  that kind, the run ends with an error instead of writing an empty catalog.
 - A CSV catalog with broken quoting or a repeated column name is refused with an error. It used
   to load with wrong values.
 - `--since` and `--until`, also in the web form and the Action, refuse a date written without
@@ -36,8 +38,10 @@ All notable changes to this project will be documented in this file.
 - Filtering an HTML catalog of several thousand prompts no longer freezes the page for seconds,
   and a search no longer matches across two fields.
 - A very long word in a title wraps on a phone in the HTML catalog.
-- With mode `text` or `image`, **Preview matches** lists only prompts of that kind, as the
-  export does.
+- A profile whose username has no Latin letter, digit, dot, or hyphen is exported as
+  `profile_all_prompts.json` and so on. The name was left out before, and the web UI's
+  download link for such a file did not work.
+- The Markdown report of `pb-history` escapes the username in its heading.
 - `pb-history` compares a percentage alert exactly, so a change right at the threshold counts,
   and its report no longer slows down with the square of the number of profiles.
 - Reading a large TXT catalog without the expected header takes time in proportion to its size.

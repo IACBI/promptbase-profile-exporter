@@ -53,6 +53,14 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.assertEqual(slugs(Selection(limit=1, mode=mode).apply(RECORDS)), ["newest"])
 
+    def test_a_single_mode_keeps_only_its_kind_without_a_limit_too(self):
+        self.assertEqual(slugs(Selection(mode="text").apply(RECORDS)), ["middle", "oldest"])
+        self.assertEqual(slugs(Selection(mode="image").apply(RECORDS)), ["newest"])
+        self.assertEqual(Selection(mode="image").apply(RECORDS[1:]), [])
+        for mode in ("split", "all"):
+            with self.subTest(mode=mode):
+                self.assertEqual(len(Selection(mode=mode).apply(RECORDS)), 3)
+
     def test_price_modes(self):
         self.assertEqual(slugs(Selection(price="free").apply(RECORDS)), ["middle"])
         self.assertEqual(slugs(Selection(price="paid").apply(RECORDS)), ["newest", "oldest"])
