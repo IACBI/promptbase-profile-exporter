@@ -36,16 +36,15 @@ GitHub Action for scheduled exports.
 
 ### Features
 
-- Accepts a promptbase.com profile URL (with or without `https://`), a `profile/<name>` path, a
-  username, or `@username`,
-  and exports several profiles in one run.
+- Accepts a promptbase.com profile URL (with or without `https://`), a
+  `profile/<name>` path, a username, or `@username`, and exports several profiles
+  in one run.
 - Exports a profile's prompts, bundles, or apps (`--item-type`), reads its options
   from a `.json` or `.toml` file with `--config`, and can write one Markdown file per
   prompt with front matter (`--layout files`).
 - Writes `txt`, `markdown`, `json`, `ndjson` (one record per line), `csv`, or a
-  self-contained `html` page you
-  can search in the browser, split into `all`, `text`, and `image` catalogs or
-  as a single file. `--csv-safe` keeps CSV cells from running as spreadsheet
+  self-contained `html` page you can search in the browser, split into `all`,
+  `text`, and `image` catalogs or as a single file. `--csv-safe` keeps CSV cells from running as spreadsheet
   formulas. `--extra-fields` adds tags, engine, update and last-sale times,
   and unique sales on request.
 - Filters by domain, prompt type, free/paid, price range, creation date,
@@ -107,7 +106,9 @@ exports/acb_image_prompts.txt
 Prefer a browser? `pb-web` starts a local UI at <http://127.0.0.1:8765/> with
 the export options as a form, a **Preview matches** button that lists what a
 run would select without writing anything, and a download link for each file;
-`pb-web --open` also opens the page in your browser.
+`pb-web --open` also opens the page in your browser. The page and the HTML
+catalog offer five colour themes and follow your system's light or dark setting
+by default.
 
 To export on a schedule, use the GitHub Action:
 
@@ -198,8 +199,8 @@ zamanlanmış dışa aktarımlar için bir GitHub Action.
   okur ve istenirse her prompt için front matter'lı ayrı bir Markdown dosyası yazar
   (`--layout files`).
 - `txt`, `markdown`, `json`, `ndjson` (satır başına bir kayıt), `csv` ya da
-  tarayıcıda arama yapılabilen, tek dosyalık bir `html` sayfası yazar; çıktıyı `all`, `text` ve `image`
-  kataloglarına ayırabilir ya da tek dosya üretebilir. `--csv-safe`, CSV
+  tarayıcıda arama yapılabilen, tek dosyalık bir `html` sayfası yazar; çıktıyı
+  `all`, `text` ve `image` kataloglarına ayırabilir ya da tek dosya üretebilir. `--csv-safe`, CSV
   hücrelerinin tablo programlarında formül olarak çalışmasını engeller.
   `--extra-fields` istenirse etiketleri, motoru, güncelleme ve son satış
   zamanlarını ve tekil satışları da ekler.
@@ -268,7 +269,8 @@ Tarayıcıyı mı tercih edersiniz? `pb-web`, <http://127.0.0.1:8765/> adresinde
 dışa aktarım seçeneklerini bir form olarak, bir çalıştırmanın neleri seçeceğini
 hiçbir şey yazmadan listeleyen bir **Preview matches** düğmesini ve her dosya
 için indirme bağlantısını sunan yerel bir arayüz başlatır; `pb-web --open`
-sayfayı tarayıcınızda da açar.
+sayfayı tarayıcınızda da açar. Arayüzde ve HTML katalogda beş renk teması var;
+varsayılan olarak ikisi de sisteminizin açık ya da koyu ayarını izler.
 
 Dışa aktarımı belirli aralıklarla çalıştırmak için GitHub Action'ı
 kullanabilirsiniz:
@@ -292,7 +294,8 @@ Ayrıntılı dokümanlar (İngilizce):
 ### Yapılandırma
 
 Seçenekler çalıştırma sırasında komut satırından ya da `--config` ile bir
-`.json` veya `.toml` dosyasından ayarlanır (TOML için Python 3.11 veya üstü gerekir). En sık kullanacaklarınız:
+`.json` veya `.toml` dosyasından ayarlanır (TOML için Python 3.11 veya üstü
+gerekir). En sık kullanacaklarınız:
 
 | Seçenek | Varsayılan | Amaç |
 | --- | --- | --- |

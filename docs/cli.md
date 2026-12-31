@@ -226,8 +226,9 @@ escape is always reversible. In a file from 0.15.2 or earlier, which protected o
 start of a cell, an apostrophe the author wrote between a `;` or a line break and one
 of those characters is taken for an escape and dropped when the file is read as safe.
 
-Catalogs are separated by commas. A CSV without a `title` column, such as one that
-Excel saved again with `;`, is refused when it is read back.
+Catalogs are separated by commas. When a CSV is read back, it is refused if it has no
+`title` column (Excel may have saved it again with `;`), names a column twice, or has
+broken quoting, as a file cut off in the middle of a cell does.
 
 A `--csv-safe` file also starts with a UTF-8 byte order mark (BOM), which
 Excel needs to open a UTF-8 CSV with the right encoding; Python scripts should
@@ -275,8 +276,9 @@ jq -c 'select(.sales > 0) | {slug, sales}' exports/acb_all_prompts.ndjson
 ```
 
 **HTML** is a single self-contained page: a readable catalog with a search box
-that filters prompts as you type, in light or dark mode, with no external
-files or network requests. Every value is HTML-escaped, and the page also
+that filters prompts as you type, with no external files or network requests.
+It follows your system's light or dark mode, or one of five themes from its menu,
+which your browser remembers. Every value is HTML-escaped, and the page also
 embeds the full records as JSON, so it works with `--compare`,
 `--update-file`, and `pb-diff` like the JSON and CSV formats.
 
@@ -373,8 +375,9 @@ still compare the same fields as before.
 
 ## Filtering and sorting
 
-Filters narrow the prompt set first; `--mode` then splits what remains, and
-sorting is applied just before writing.
+Filters narrow the prompt set first, and `--mode text` or `--mode image` keeps only
+that kind. The result is then sorted and limited, and in `split` mode divided into
+the three files. A run that nothing matches ends with an error and writes nothing.
 
 ```bash
 pb @acb --type claude --mode text               # only Claude text prompts
@@ -388,14 +391,16 @@ pb @acb --mode all --format json --type gpt --paid-only
 - `--domain` and `--type` take comma-separated, case-insensitive lists.
 - `--free-only` and `--paid-only` cannot be combined.
 - `--since` and `--until` accept `YYYY-MM-DD` or an ISO datetime. A bare date
-  is read as UTC, and `--until` includes the whole day.
+  is read as UTC, and `--until` includes the whole day. A date without
+  separators, such as `20261231`, is refused.
 - `--min-sales` and `--min-rating` keep prompts at or above the value. A
   prompt without reviews has a rating of `0`.
-- `--limit` keeps the first N prompts *after* sorting, and before `--mode`
-  splits them into files. With the default `split` mode, `--limit 10` writes
-  the 10 newest prompts to the `all` file and, of those 10, the text ones to
-  the `text` file and the image ones to the `image` file. For "10 of each",
-  run `--mode text --limit 10` and `--mode image --limit 10`.
+- `--limit` keeps the first N prompts *after* sorting. With `--mode text` or
+  `--mode image` it counts prompts of that kind. With the default `split` mode
+  it applies before the split: `--limit 10` writes the 10 newest prompts to
+  the `all` file and, of those 10, the text ones to the `text` file and the
+  image ones to the `image` file. For "10 of each", run
+  `--mode text --limit 10` and `--mode image --limit 10`.
 
 Sort keys: `newest` (default), `oldest`, `title`, `price`, `views`, `sales`,
 `downloads`, `favorites`, `rating`. Numeric sorts put the highest first.
@@ -694,7 +699,7 @@ exits with `2` under `--fail-on-diff` when there are changes. It writes no file,
 | `--until` | none | Keep prompts created on or before this date or ISO datetime. |
 | `--min-sales` | none | Keep prompts with at least this many sales. |
 | `--min-rating` | none | Keep prompts rated at or above this value. |
-| `--limit` | none | Keep only the first N prompts after filtering and sorting, before `--mode` splits them. |
+| `--limit` | none | Keep only the first N prompts after filtering and sorting. With `--mode text` or `image` it counts prompts of that kind; with `split` it applies before the split. |
 | `--extra-fields` | none | Include extra fields, comma-separated or `all`: `tags`, `engine`, `nsfw`, `featured`, `updated`, `last_sale`, `unique_sales`. Not for `txt`. |
 | `--csv-safe` | off | Put `'` before `=`, `+`, `-`, or `@` at the start of a CSV text cell, or after a `;` or line break inside one, so spreadsheets do not run it. Needs CSV output. |
 | `--compare-csv-safe` | off | Read the CSV `--compare` / `--update-file` catalog as written with `--csv-safe`. Independent of `--csv-safe`. |
@@ -705,7 +710,7 @@ exits with `2` under `--fail-on-diff` when there are changes. It writes no file,
 | `--compare` | none | Compare against an existing JSON, CSV, TXT, Markdown, HTML, or NDJSON catalog. |
 | `--diff-output` | none | Also write the comparison report to this path: JSON for `.json`, Markdown otherwise. Repeatable. Needs `--compare` or `--update-file`. Must not be a catalog of the same run. |
 | `--fail-on-diff` | off | Exit with code `2` when the comparison (`--compare` or `--update-file`) finds changes. |
-| `--update-file` | none | Compare against an existing catalog and rewrite it in place. The rewrite is atomic, so a failed write leaves the old catalog intact. Refuses (exit 1) a catalog with entries that are not records or have neither a title nor a slug, a CSV without a `title` column, or TXT or Markdown text outside any record. Warns when it drops extra fields. Needs `--mode all`, `text`, or `image`. |
+| `--update-file` | none | Compare against an existing catalog and rewrite it in place. The rewrite is atomic, so a failed write leaves the old catalog intact. Refuses (exit 1) a catalog with entries that are not records or have neither a title nor a slug, a CSV without a `title` column, with a repeated column name, or with broken quoting, or TXT or Markdown text outside any record. Warns when it drops extra fields. Needs `--mode all`, `text`, or `image`. |
 | `--dry-run` | off | Fetch, filter, compare, and validate as a real run would, without writing any file, a `--diff-output` report included. |
 | `--list-domains` | off | Print domain counts after filters, then exit. |
 | `--list-types` | off | Print PromptBase type counts after filters, then exit. |

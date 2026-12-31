@@ -28,11 +28,11 @@ the Python standard library alone.
 
 CI runs these on Python 3.10 through 3.14 (Ubuntu), plus the test suite on
 Windows and macOS with the oldest and newest Python, and `main` only accepts a
-pull request once all of them pass. CodeQL scans the Python code and the workflows on every pull request, and the
-OpenSSF Scorecard grades the repository's supply-chain practices each week. A
-nightly `canary` workflow repeats
-the live export and opens an issue if PromptBase data stops working. Run the
-checks locally before you push:
+pull request once all of them pass. CodeQL scans the Python code and the workflows
+on every pull request, and the OpenSSF Scorecard grades the repository's
+supply-chain practices each week. A nightly `canary` workflow repeats the live
+export and opens an issue if PromptBase data stops working. Run the checks locally
+before you push:
 
 ```bash
 python -m ruff check .
@@ -105,7 +105,9 @@ promptbase_exporter/
   formatting.py   # filtering, sorting, format writers, atomic writes, validation
   models.py       # Profile and PromptRecord
   pipeline.py     # record selection (filter, sort, limit) shared by the CLI and web UI
+  theme.py        # colour themes shared by every HTML page
   web.py          # local web UI
+  web_style.py    # the web UI's style sheet
   __main__.py     # `python -m promptbase_exporter` entry point
 tests/            # unittest suite
 fuzz/             # Atheris fuzz harness (fuzz_parsers.py)

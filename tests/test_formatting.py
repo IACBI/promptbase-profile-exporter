@@ -20,6 +20,7 @@ from promptbase_exporter.formatting import (
     count_rendered_records,
     count_written_records,
     csv_escape_formula,
+    csv_rows,
     csv_unescape_formula,
     escape_markdown,
     expected_filename,
@@ -798,6 +799,9 @@ class ItemTypeFormattingTests(unittest.TestCase):
 
     def test_filenames_name_the_kind(self):
         self.assertEqual(expected_filename("acb", "all", "json"), "acb_all_prompts.json")
+        # Nothing of these names survives, and the web UI serves no file called "_all_…".
+        for username in ("日本語", "___"):
+            self.assertEqual(expected_filename(username, "all", "json"), "profile_all_prompts.json")
         self.assertEqual(
             expected_filename("acb", "text", "csv", "bundle"), "acb_text_bundles.csv"
         )
@@ -1043,6 +1047,32 @@ class ReadOnlyTargetTests(unittest.TestCase):
             finally:
                 for leftover in Path(directory).iterdir():
                     leftover.chmod(0o666)
+
+
+class MalformedCatalogTests(unittest.TestCase):
+    def test_a_csv_cell_that_never_ends_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "CSV line"):
+            list(csv_rows('title,description\nX,"cut off\nY,second\n'))
+
+    def test_a_csv_that_names_a_column_twice_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "names a column twice"):
+            list(csv_rows("title,title\na,b\n"))
+
+    def test_txt_header_lookalikes_do_not_make_reading_quadratic(self):
+        # Quadratic, this text takes minutes; the check only has to finish.
+        text = "1.\nTitle: A\nDescription:\n" + "1.\nTitle: x\n" * 50_000
+        started = time.perf_counter()
+        records, skipped = scan_txt_catalog(text)
+        self.assertLess(time.perf_counter() - started, 10)
+        self.assertEqual([record["title"] for record in records], ["A"])
+        self.assertEqual(len(skipped), 1)
+
+
+class HtmlLayoutTests(unittest.TestCase):
+    def test_catalog_entries_are_blocks_so_large_catalogs_lay_out_in_linear_time(self):
+        page = format_records_as_html([])
+        self.assertIn("content-visibility: auto", page)
+        self.assertIn(".prompt:not([hidden]) { display: block; }", page)
 
 
 if __name__ == "__main__":

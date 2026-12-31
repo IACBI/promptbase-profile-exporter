@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from promptbase_exporter import convert
 from promptbase_exporter.convert import (
     convert_catalog,
     main,
@@ -507,6 +508,12 @@ class NothingInventedTests(unittest.TestCase):
             source = write(directory, "src.txt", sample_records(), "txt")
             _, _, stderr = run([str(source), "-f", "json"])
         self.assertIn("JSON, CSV, HTML, or NDJSON", stderr)
+
+
+class DeepTagCellTests(unittest.TestCase):
+    def test_a_deeply_nested_tag_cell_is_text_not_a_crash(self):
+        cell = "[" * 200_000 + "]" * 200_000
+        self.assertEqual(convert._split_tag_cell(cell), [cell])
 
 
 if __name__ == "__main__":

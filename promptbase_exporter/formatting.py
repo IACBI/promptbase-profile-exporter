@@ -16,6 +16,7 @@ from pathlib import Path
 
 from .console import printable
 from .models import EXTRA_FIELDS, ITEM_TYPE_PLURALS, ITEM_TYPES, PromptRecord, ms_to_iso_or_none
+from .theme import FONT_STACK, THEMES, theme_css
 
 EXPORT_FORMATS = ("txt", "markdown", "json", "csv", "html", "ndjson")
 SORT_OPTIONS = (
@@ -297,15 +298,18 @@ def csv_rows(text: str) -> Iterator[dict[str, str]]:
 
     A malformed file raises ValueError, as every other catalog reader does, and so does
     one without a ``title`` column, which every version of the exporter has written.
+    ``strict`` is what refuses a quoted cell that never ends, as in a truncated file.
     """
     # Without the BOM stripped, the first column name would read as "\ufefftitle".
-    reader = csv.DictReader(io.StringIO(text.removeprefix(UTF8_BOM)))
+    reader = csv.DictReader(io.StringIO(text.removeprefix(UTF8_BOM)), strict=True)
     try:
         if reader.fieldnames and "title" not in reader.fieldnames:
             raise ValueError(
                 "the CSV header has no title column, so this is not a PromptBase catalog, "
                 "or it was saved with a separator other than a comma"
             )
+        if len(set(reader.fieldnames or ())) != len(reader.fieldnames or ()):
+            raise ValueError("the CSV header names a column twice")
         for row in reader:
             if None in row:
                 # DictReader files the surplus of a row longer than the header
@@ -520,48 +524,95 @@ def csv_unescape_formula(value: str) -> str:
     )
 
 
-_HTML_STYLE = """
-:root { color-scheme: light dark; --bg: #f5f7f9; --panel: #fff; --text: #16202a;
-  --muted: #5f6b77; --line: #d9e1e8; --accent: #1f7a5c; }
-@media (prefers-color-scheme: dark) { :root { --bg: #11171d; --panel: #19222b;
-  --text: #f0f4f8; --muted: #adbac7; --line: #34414f; --accent: #5cc49d; } }
+_HTML_PAGE_STYLE = """
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); line-height: 1.55;
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { width: min(920px, calc(100% - 32px)); margin: 32px auto; }
-h1 { margin: 0 0 4px; font-size: 30px; }
-.summary { margin: 0 0 16px; color: var(--muted); }
-input[type=search] { width: 100%; padding: 10px 12px; margin-bottom: 16px; font: inherit;
-  color: var(--text); background: var(--panel); border: 1px solid var(--line);
-  border-radius: 6px; }
-ol { list-style: none; margin: 0; padding: 0; }
-.prompt { background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
-  padding: 16px 20px; margin-bottom: 12px; }
-.prompt h2 { margin: 0 0 4px; font-size: 19px; }
-.prompt a { color: var(--accent); }
-.facts { margin: 0 0 10px; color: var(--muted); font-size: 14px; }
-.description { white-space: pre-wrap; overflow-wrap: anywhere; }
+html { -webkit-text-size-adjust: 100%; scroll-padding-top: 7.5rem; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 1rem/1.6 var(--sans); }
+main { max-width: 56rem; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; }
+h1 { margin: 0; font-size: 1.625rem; line-height: 1.25; letter-spacing: -0.015em; }
+a { color: var(--link); text-underline-offset: 0.18em; }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 0.75rem 1.5rem; }
+.theme { display: flex; align-items: center; gap: 0.6rem; color: var(--muted); }
+.theme[hidden] { display: none; }
+.tools { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap;
+  align-items: center; gap: 0.5rem 1rem; padding: 1rem 0; background: var(--bg); }
+.summary { margin: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+input[type=search] { flex: 1 1 16rem; min-width: 0; }
+input, select { min-height: 2.75rem; padding: 0.5rem 0.75rem; font: inherit;
+  color: var(--text); background: var(--panel); border: 1px solid var(--field);
+  border-radius: 7px; }
+::placeholder { color: var(--muted); opacity: 1; }
+ol { list-style: none; margin: 0; padding: 0; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 12px; }
+.prompt { padding: 1.5rem; border-bottom: 1px solid var(--line); overflow-wrap: anywhere;
+  content-visibility: auto; contain-intrinsic-size: auto 20rem; }
+/* Not list items: with content-visibility, their counters make layout time quadratic. */
+.prompt:not([hidden]) { display: block; }
+.prompt:last-child { border-bottom: 0; }
+.prompt h2 { margin: 0; font-size: 1.1875rem; line-height: 1.35; }
+.facts { margin: 0.3rem 0 0.85rem; color: var(--muted); font-size: 0.875rem; }
+.description { max-width: 72ch; white-space: pre-wrap; }
+@media (max-width: 40rem) { main { padding: 1rem 0.75rem 2rem; }
+  .prompt { padding: 1.15rem 1rem; } }
+@media print { .tools input, .theme { display: none; } .tools { position: static; }
+  .prompt { content-visibility: visible; } }
 """
+_HTML_STYLE = (
+    theme_css(lambda name: f':root[data-theme="{name}"]')
+    + f":root {{ --sans: {FONT_STACK}; }}"
+    + _HTML_PAGE_STYLE
+)
 
 # Plain DOM filtering over already-rendered, already-escaped markup: no record
 # data is ever inserted as HTML, so a hostile description cannot inject script.
+# It runs in the head so a remembered theme applies before the page is first painted.
 _HTML_SCRIPT = """
 (function () {
-  var box = document.getElementById("filter");
-  var items = Array.prototype.slice.call(document.querySelectorAll("li.prompt"));
-  var summary = document.getElementById("summary");
-  var total = items.length;
-  box.hidden = false;
-  box.addEventListener("input", function () {
-    var needle = box.value.trim().toLowerCase();
-    var shown = 0;
-    items.forEach(function (item) {
-      var hit = !needle || item.textContent.toLowerCase().indexOf(needle) !== -1;
-      item.hidden = !hit;
-      if (hit) { shown += 1; }
+  var root = document.documentElement;
+  var key = "promptbase-exporter-theme";
+  var saved = null;
+  // Storage can be refused, for example for a page opened from disk.
+  try { saved = localStorage.getItem(key); } catch (error) {}
+  if (saved) { root.setAttribute("data-theme", saved); }
+
+  document.addEventListener("DOMContentLoaded", function () {
+    var theme = document.getElementById("theme");
+    theme.parentNode.hidden = false;
+    if (saved) { theme.value = saved; }
+    if (theme.selectedIndex < 0) { theme.value = "system"; }
+    theme.addEventListener("change", function () {
+      root.setAttribute("data-theme", theme.value);
+      try { localStorage.setItem(key, theme.value); } catch (error) {}
     });
+
+    var box = document.getElementById("filter");
+    var summary = document.getElementById("summary");
     var noun = summary.getAttribute("data-noun");
-    summary.textContent = needle ? shown + " of " + total + " " + noun : total + " " + noun;
+    var items = Array.prototype.slice.call(document.querySelectorAll("li.prompt"));
+    var list = document.getElementById("prompts");
+    var total = items.length;
+    var texts = null;
+    box.hidden = false;
+    function filter() {
+      var needle = box.value.trim().toLowerCase();
+      var shown = 0;
+      texts = texts || items.map(function (item) {
+        var parts = Array.prototype.slice.call(item.firstElementChild.children);
+        return parts.map(function (part) { return part.textContent; }).join("\\n").toLowerCase();
+      });
+      items.forEach(function (item, index) {
+        var hit = !needle || texts[index].indexOf(needle) !== -1;
+        if (item.hidden === hit) { item.hidden = !hit; }
+        if (hit) { shown += 1; }
+      });
+      list.hidden = !shown;
+      summary.textContent = needle ? shown + " of " + total + " " + noun : total + " " + noun;
+    }
+    box.addEventListener("input", filter);
+    // A browser can restore what was typed before a reload.
+    if (box.value) { filter(); }
   });
 })();
 """
@@ -611,14 +662,19 @@ def format_records_as_html(
         '<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
         f"<title>PromptBase {item_type.capitalize()} Export</title>\n"
-        f"<style>{_HTML_STYLE}</style>\n</head>\n<body>\n<main>\n"
-        f"<h1>PromptBase {item_type.capitalize()} Export</h1>\n"
-        f'<p class="summary" id="summary" data-noun="{noun}">{count} {noun}</p>\n'
-        f'<input type="search" id="filter" placeholder="Filter {noun}" '
+        f"<style>{_HTML_STYLE}</style>\n<script>{_HTML_SCRIPT}</script>\n"
+        "</head>\n<body>\n<main>\n"
+        f'<div class="top"><h1>PromptBase {item_type.capitalize()} Export</h1>\n'
+        '<label class="theme" hidden>Theme <select id="theme">'
+        + "".join(f"<option>{name}</option>" for name in THEMES)
+        + "</select></label></div>\n"
+        f'<div class="tools"><input type="search" id="filter" placeholder="Filter {noun}" '
         f'aria-label="Filter {noun}" hidden>\n'
+        f'<p class="summary" id="summary" role="status" data-noun="{noun}">{count} {noun}</p>'
+        "</div>\n"
         '<ol id="prompts">\n' + "\n".join(items) + "\n</ol>\n</main>\n"
         f'<script type="application/json" id="{HTML_DATA_ELEMENT_ID}">{data}</script>\n'
-        f"<script>{_HTML_SCRIPT}</script>\n</body>\n</html>\n"
+        "</body>\n</html>\n"
     )
 
 
@@ -693,7 +749,7 @@ def format_records(
 
 
 def _safe_username(username: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_.-]+", "_", username).strip("_")
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", username).strip("_") or "profile"
 
 
 def expected_filename(
@@ -908,6 +964,7 @@ def infer_format_from_path(path: Path) -> str:
 # The gap after "Title:" is spaces and tabs only: with \s* a blank title ("Title: " followed
 # by "Description:") let the lazy title run on into the next record.
 _TXT_HEADER = re.compile(r"(?m)^\d+\.\s*\nTitle:[ \t]*(?P<title>(?s:.*?))\nDescription:\n")
+_TXT_DESCRIPTION = "\nDescription:\n"
 # Where a description ends: the start of anything that looks like the next record.
 _TXT_BOUNDARY = re.compile(r"(?m)^\d+\.\s*\nTitle:")
 
@@ -938,7 +995,10 @@ def scan_txt_catalog(text: str) -> tuple[list[dict[str, str]], list[tuple[int, s
     skipped: list[tuple[int, str]] = []
     position = 0
     cursor = 0  # where the last record's span ended
-    while (header := _TXT_HEADER.search(text, position)) is not None:
+    # A header needs a "Description:" line, so none can start past the last one. Without
+    # the bound, each "1." and "Title:" pair there would scan the rest of the text.
+    last = text.rfind(_TXT_DESCRIPTION) + len(_TXT_DESCRIPTION)
+    while (header := _TXT_HEADER.search(text, position, last)) is not None:
         skipped.append((cursor, text[cursor : header.start()]))
         boundary = _TXT_BOUNDARY.search(text, header.end())
         position = boundary.start() if boundary is not None else len(text)

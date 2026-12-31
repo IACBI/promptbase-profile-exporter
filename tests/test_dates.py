@@ -17,7 +17,7 @@ class FullDateTests(unittest.TestCase):
                                  parse_datetime_ms(value, end_of_day=False))
 
     def test_not_quite_dates_are_rejected(self):
-        for value in ("2026-1-1", "2026/01/01", "2026-01"):
+        for value in ("2026-1-1", "2026/01/01", "2026-01", "20261231", "2026-W53-4"):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 parse_datetime_ms(value, end_of_day=False)
 

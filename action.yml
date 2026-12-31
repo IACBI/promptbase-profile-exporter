@@ -56,7 +56,7 @@ inputs:
     required: false
     default: ""
   limit:
-    description: Optional maximum number of prompts after filtering and sorting.
+    description: Optional maximum number of prompts after filtering and sorting. With mode text or image, it counts prompts of that kind.
     required: false
     default: ""
   since:
@@ -202,7 +202,8 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        python -m pip install "$GITHUB_ACTION_PATH"
+        # -I: a pip.py or json.py in the checkout must not run in place of the real module.
+        python -I -m pip install "$GITHUB_ACTION_PATH"
 
     - name: Validate action inputs
       id: action-inputs
@@ -475,7 +476,7 @@ runs:
           fi
         fi
         if [[ -n "$diff_json" && -f "$diff_json" ]]; then
-          python - "$diff_json" >> "$GITHUB_OUTPUT" <<'PY'
+          python -I - "$diff_json" >> "$GITHUB_OUTPUT" <<'PY'
         import json
         import sys
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .formatting import filter_records_by_metadata, sort_records
+from .formatting import filter_records, filter_records_by_metadata, sort_records
 from .models import PromptRecord
 
 # The catalogs a split run writes.
@@ -22,7 +22,9 @@ class Selection:
     """Which records to keep, and in what order.
 
     ``price`` is ``"all"``, ``"free"``, or ``"paid"``. The created bounds are
-    epoch milliseconds, inclusive.
+    epoch milliseconds, inclusive. ``mode`` keeps the one kind a ``"text"`` or ``"image"``
+    run writes, before ``limit`` counts, while ``"split"`` limits the whole selection
+    before it is divided.
     """
 
     domains: frozenset[str] = frozenset()
@@ -36,6 +38,7 @@ class Selection:
     min_rating: float | None = None
     sort: str = "newest"
     limit: int | None = None
+    mode: str = "all"
 
     def apply(self, records: Sequence[PromptRecord]) -> list[PromptRecord]:
         """Filter, then sort, then limit. An empty result means nothing matched."""
@@ -53,6 +56,8 @@ class Selection:
             min_rating=self.min_rating,
         )
         selected = sort_records(selected, self.sort)
+        if self.mode != "split":
+            selected = filter_records(selected, self.mode)
         if self.limit is not None:
             selected = selected[: self.limit]
         return selected

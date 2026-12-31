@@ -125,5 +125,22 @@ class LayoutRunTests(unittest.TestCase):
         self.assertEqual(name, "acb_all_prompts.json")
 
 
+class LinkedFolderTests(unittest.TestCase):
+    def test_a_catalog_folder_that_links_out_of_the_working_directory_is_refused(self):
+        with TemporaryDirectory() as outside, TemporaryDirectory() as inside:
+            exports = Path(inside) / "exports"
+            exports.mkdir()
+            try:
+                (exports / "acb_all_prompts").symlink_to(outside, target_is_directory=True)
+            except OSError:
+                self.skipTest("symbolic links need a privilege here")
+            with working_directory(inside):
+                request = build_request_config({
+                    "profile": "acb", "layout": "files", "format": "markdown", "mode": "all"})
+                with self.assertRaisesRegex(WebInputError, "leaves the server's working"):
+                    run_export(request, fetcher=fetcher)
+            self.assertEqual(list(Path(outside).iterdir()), [])
+
+
 if __name__ == "__main__":
     unittest.main()

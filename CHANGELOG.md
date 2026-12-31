@@ -4,6 +4,58 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Added
+
+- Themes: `daylight`, `sage`, `midnight`, `graphite`, and `lamplight`, or `system` to follow
+  your light or dark setting. The web UI and the HTML catalog have a menu for them. The
+  catalog remembers your choice in the browser; the web UI keeps it, when you preview or
+  export, in a cookie that holds only the theme name.
+- The web UI says "Reading PromptBase" after you press **Preview matches** or **Export**, for
+  up to 30 seconds.
+
+### Changed
+
+- The web UI has a new layout. The fields every run needs come first; filters, output
+  options, and the comparison fold away and open by themselves when something in them is
+  set. On a wide window the results sit beside the form instead of pushing it off the page,
+  and a long preview scrolls inside its own table.
+- The HTML catalog keeps its search box in view and says next to it how many prompts match.
+  **If you keep an HTML catalog under version control, expect the whole file to change on its
+  next export**; `--compare` and `--update-file` still read older ones.
+- The `pb-history` HTML reports and the project site use the same colours and type, and a
+  report gives its snapshot times as `2026-12-31 12:00 UTC`.
+- With `--mode text` or `--mode image`, everything is about prompts of that kind: `--limit 10`
+  gives ten of them, the summary and the web preview count only them, and a prompt of the
+  other kind without a description no longer stops the export. If the profile has none of
+  that kind, the run ends with an error instead of writing an empty catalog.
+- A CSV catalog with broken quoting or a repeated column name is refused with an error. It used
+  to load with wrong values.
+- `--since` and `--until`, also in the web form and the Action, refuse a date written without
+  separators, such as `20261231`, on every Python version. Python 3.10 already refused it.
+
+### Fixed
+
+- Filtering an HTML catalog of several thousand prompts no longer freezes the page for seconds,
+  and a search no longer matches across two fields.
+- A very long word in a title wraps on a phone in the HTML catalog.
+- A profile whose username has no Latin letter, digit, dot, or hyphen is exported as
+  `profile_all_prompts.json` and so on. The name was left out before, and the web UI's
+  download link for such a file did not work.
+- The Markdown report of `pb-history` escapes the username in its heading.
+- `pb-history` compares a percentage alert exactly, so a change right at the threshold counts,
+  and its report no longer slows down with the square of the number of profiles.
+- Reading a large TXT catalog without the expected header takes time in proportion to its size.
+- `pb-convert` reads a deeply nested tag cell as plain text instead of stopping with a traceback.
+
+### Security
+
+- The web UI's one-file-per-prompt layout refuses a catalog folder that is a link to somewhere
+  outside the working directory.
+- A username with a line break or another control character is refused, so it cannot add lines
+  to a catalog or a workflow log.
+- The GitHub Action runs its own Python steps in isolated mode, so a file in the checked-out
+  repository cannot take the place of a standard library module.
+
 ## 0.15.3 - 2026-12-25
 
 ### Changed

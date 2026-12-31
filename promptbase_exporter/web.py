@@ -41,9 +41,11 @@ from .formatting import (
     sorted_newest_to_oldest,
     write_rendered,
 )
-from .layout import LAYOUTS, count_files, unique_names, write_markdown_files
+from .layout import LAYOUTS, count_files, folder_name, unique_names, write_markdown_files
 from .models import EXTRA_FIELDS, ITEM_TYPE_PLURALS, ITEM_TYPES, Profile, PromptRecord
 from .pipeline import Selection, split_modes, without_description
+from .theme import FONT_STACK, MONO_STACK, SYSTEM_THEME, THEMES, theme_css
+from .web_style import WEB_STYLE
 
 WEB_MODES = ("split", "all", "text", "image")
 PRICE_FILTERS = ("all", "free", "paid")
@@ -52,6 +54,8 @@ MAX_FORM_BYTES = 20_000
 # Connections served at once. Each one gets a thread; past this many, new connections
 # are closed without a response, so slow clients cannot exhaust the process.
 MAX_HANDLER_THREADS = 32
+# Remembers the chosen theme between visits; it holds nothing else.
+THEME_COOKIE = "promptbase_exporter_theme"
 
 # Files the /download endpoint is allowed to serve, mapped to their content
 # type. Restricting to export extensions keeps the endpoint from being used to
@@ -137,6 +141,7 @@ class ExportRequest:
             min_rating=self.min_rating,
             sort=self.sort,
             limit=self.limit,
+            mode=self.mode,
         )
 
 
@@ -220,6 +225,7 @@ _SELECT_OPTIONS: dict[str, Sequence[str]] = {
     "format": EXPORT_FORMATS,
     "sort": SORT_OPTIONS,
     "price_filter": PRICE_FILTERS,
+    "theme": THEMES,
 }
 _CHECKBOXES = (
     "timestamp_filenames",
@@ -242,7 +248,9 @@ class FormState:
     extra_fields: tuple[str, ...] = ()
 
     @classmethod
-    def from_request(cls, request: ExportRequest) -> FormState:
+    def from_request(
+        cls, request: ExportRequest, *, theme: str = SYSTEM_THEME
+    ) -> FormState:
         flags = {
             "timestamp_filenames": request.timestamp_filenames,
             "allow_missing_descriptions": request.allow_missing_descriptions,
@@ -269,6 +277,7 @@ class FormState:
                 "limit": _format_optional_int(request.limit),
                 "output_dir": _shown_path(request.output_dir),
                 "compare_file": request.compare_file,
+                "theme": theme,
             },
             checked=frozenset(name for name, ticked in flags.items() if ticked),
             extra_fields=request.extra_fields,
@@ -513,6 +522,18 @@ def run_export(
                 raise WebInputError(f"Could not load comparison catalog: {exc}") from exc
             diff = compare_catalogs(previous, filter_records(selected_records, modes[0]))
         if request.layout == "files":
+            folders = {
+                mode: request.output_dir
+                / folder_name(profile.username, mode, request.item_type, timestamp)
+                for mode in modes
+            }
+            # The output directory was confined when the form was read, but a link in the
+            # place of the catalog's own folder would still lead out of it.
+            if any(folder.exists() and _confine_to_cwd(folder) is None
+                   for folder in folders.values()):
+                raise WebInputError(
+                    "The catalog folder is a link that leaves the server's working directory."
+                )
             for mode in modes:
                 filtered = filter_records(selected_records, mode)
                 folder = files_writer(
@@ -583,6 +604,57 @@ def run_export(
     )
 
 
+# The style of the page, after the palettes of ``theme.py``. The page has no script, so its
+# Content-Security-Policy can refuse every one: the theme menu works through ``:has()``.
+_STYLE = (
+    theme_css(lambda name: f':root:has(#theme option[value="{name}"]:checked)')
+    + f":root {{ --sans: {FONT_STACK}; --mono: {MONO_STACK}; }}"
+    + WEB_STYLE
+)
+
+_ICON = (
+    '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true">'
+    '<rect width="16" height="16" rx="3"/>'
+    '<path d="M4 5h8"/><path d="M4 8h8"/><path d="M4 11h5"/></svg>'
+)
+_FAVICON = (
+    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E"
+    "%3Crect width='16' height='16' rx='3' fill='%231b2a41'/%3E%3Cpath d='M4 5h8M4 8h8M4 11h5' "
+    "stroke='%23f2d649' stroke-width='1.6'/%3E%3C/svg%3E"
+)
+
+# The form's folding sections, with the fields that open one when they are filled in.
+_SECTION_FIELDS: dict[str, tuple[str, ...]] = {
+    "filters": (
+        "price_filter", "min_price", "max_price", "domain", "prompt_type",
+        "since", "until", "min_sales", "min_rating", "limit",
+    ),
+    "output": (
+        "layout", "output_dir", "extra_fields", "timestamp_filenames",
+        "allow_missing_descriptions", "csv_safe",
+    ),
+    "compare": ("compare_file", "compare_csv_safe"),
+}
+
+
+def _count_changed(state: FormState, section: str) -> int:
+    """How many fields of a section differ from the empty form."""
+    defaults = FormState.from_request(default_request()).values
+    return sum(
+        name in state.checked
+        or (name == "extra_fields" and bool(state.extra_fields))
+        or state.values.get(name, "") != defaults.get(name, "")
+        for name in _SECTION_FIELDS[section]
+    )
+
+
+def _section_open(state: FormState, section: str, title: str) -> str:
+    """The opening tags of a section: unfolded, and counted, when something in it is set."""
+    changed = _count_changed(state, section)
+    count = f' <span class="count">{changed} set</span>' if changed else ""
+    return f"<details{' open' if changed else ''}><summary>{title}{count}</summary>"
+
+
 def render_form(
     form: FormState | ExportRequest | None = None,
     *,
@@ -638,326 +710,162 @@ def render_form(
         </section>
         """
 
+    main_class = ' class="with-outcome"' if status_block else ""
+    # Straight to the first field on an empty form; with an outcome above, reading comes first.
+    autofocus = "" if status_block else " autofocus"
     return f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{outcome}PromptBase Profile Exporter</title>
-  <style>
-    :root {{
-      color-scheme: light dark;
-      --bg: #f5f7f9;
-      --panel: #ffffff;
-      --text: #16202a;
-      --muted: #5f6b77;
-      --line: #d9e1e8;
-      --field: #7d8a97;
-      --accent: #1f7a5c;
-      --button: #1f7a5c;
-      --danger: #a33d3d;
-    }}
-    @media (prefers-color-scheme: dark) {{
-      :root {{
-        --bg: #11171d;
-        --panel: #19222b;
-        --text: #f0f4f8;
-        --muted: #adbac7;
-        --line: #34414f;
-        --field: #6b7885;
-        --accent: #5cc49d;
-        --danger: #f08a8a;
-      }}
-    }}
-    * {{ box-sizing: border-box; }}
-    body {{
-      margin: 0;
-      background: var(--bg);
-      color: var(--text);
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      line-height: 1.5;
-    }}
-    main {{
-      width: min(980px, calc(100% - 32px));
-      margin: 32px auto;
-    }}
-    header {{
-      margin-bottom: 20px;
-    }}
-    h1 {{
-      margin: 0 0 6px;
-      font-size: 32px;
-    }}
-    h2 {{
-      margin: 0 0 12px;
-      font-size: 20px;
-    }}
-    p {{
-      margin: 0;
-      color: var(--muted);
-    }}
-    form, .notice {{
-      background: var(--panel);
-      border: 1px solid var(--line);
-      border-radius: 8px;
-      padding: 20px;
-      margin-bottom: 16px;
-    }}
-    .grid {{
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 16px;
-    }}
-    .full {{
-      grid-column: 1 / -1;
-    }}
-    label {{
-      display: block;
-      font-weight: 650;
-      margin-bottom: 6px;
-    }}
-    input, select {{
-      width: 100%;
-      border: 1px solid var(--field);
-      border-radius: 6px;
-      padding: 10px 12px;
-      background: transparent;
-      color: var(--text);
-      font: inherit;
-    }}
-    ::placeholder {{
-      color: var(--muted);
-      opacity: 1;
-    }}
-    .checkline {{
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      min-height: 42px;
-    }}
-    .checkline input {{
-      width: auto;
-    }}
-    fieldset {{
-      border: 1px solid var(--line);
-      border-radius: 6px;
-      padding: 8px 12px;
-      margin: 0;
-    }}
-    legend {{
-      font-weight: 650;
-      padding: 0 6px;
-    }}
-    .checks {{
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px 18px;
-    }}
-    .checks label {{
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-weight: 400;
-      margin: 0;
-    }}
-    .checks input {{
-      width: auto;
-    }}
-    .actions {{
-      display: flex;
-      align-items: center;
-      justify-content: flex-end;
-      gap: 12px;
-      margin-top: 18px;
-    }}
-    button.secondary {{
-      background: transparent;
-      color: var(--accent);
-      border: 1px solid var(--accent);
-    }}
-    button {{
-      border: 0;
-      border-radius: 6px;
-      padding: 10px 16px;
-      background: var(--button);
-      color: white;
-      font: inherit;
-      font-weight: 700;
-      cursor: pointer;
-    }}
-    .tablewrap {{
-      overflow-x: auto;
-    }}
-    table {{
-      width: 100%;
-      border-collapse: collapse;
-      margin-top: 14px;
-    }}
-    th, td {{
-      border-top: 1px solid var(--line);
-      padding: 10px 8px;
-      text-align: left;
-      vertical-align: top;
-    }}
-    code {{
-      overflow-wrap: anywhere;
-    }}
-    pre {{
-      margin: 14px 0 0;
-      padding: 12px;
-      border: 1px solid var(--line);
-      border-radius: 6px;
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
-    }}
-    h3 {{
-      margin: 18px 0 0;
-      font-size: 16px;
-    }}
-    .success {{
-      border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
-    }}
-    .error {{
-      border-color: color-mix(in srgb, var(--danger) 55%, var(--line));
-    }}
-    .error h2 {{
-      color: var(--danger);
-    }}
-    @media (max-width: 720px) {{
-      main {{
-        width: min(100% - 20px, 980px);
-        margin: 18px auto;
-      }}
-      .grid {{
-        grid-template-columns: 1fr;
-      }}
-      .actions {{
-        justify-content: stretch;
-      }}
-      button {{
-        width: 100%;
-      }}
-    }}
-  </style>
+  <link rel="icon" href="{_FAVICON}">
+  <style>{_STYLE}</style>
 </head>
 <body>
-  <main>
-    <header>
-      <h1>PromptBase Profile Exporter</h1>
-      <p>Run local exports without leaving your browser.</p>
-    </header>
+  <header class="top">
+    <div class="brand">{_ICON}<h1>PromptBase Profile Exporter</h1></div>
+    <div class="theme">
+      <label for="theme">Theme</label>
+      {select("theme").replace("<select", '<select form="export-form"', 1)}
+    </div>
+  </header>
+  <main{main_class}>
     {status_block}
-    <form method="post" action="/export">
-      <div class="grid">
-        <div class="full">
-          <label for="profile">PromptBase profile</label>
-          <input id="profile" name="profile" value="{value("profile")}"
-            placeholder="https://promptbase.com/profile/acb" required>
-        </div>
-        <div>
-          <label for="item_type">Kind</label>
-          {select("item_type")}
-        </div>
-        <div>
-          <label for="layout">Layout</label>
-          {select("layout")}
-        </div>
-        <div>
-          <label for="mode">Mode</label>
-          {select("mode")}
-        </div>
-        <div>
-          <label for="format">Format</label>
-          {select("format")}
-        </div>
-        <div>
-          <label for="sort">Sort</label>
-          {select("sort")}
-        </div>
-        <div>
-          <label for="price_filter">Price</label>
-          {select("price_filter")}
-        </div>
-        <div>
-          <label for="domain">Domain filter</label>
-          <input id="domain" name="domain" value="{value("domain")}"
-            placeholder="text,image">
-        </div>
-        <div>
-          <label for="prompt_type">Type filter</label>
-          <input id="prompt_type" name="prompt_type" value="{value("prompt_type")}"
-            placeholder="gpt,claude,chatgpt-image">
-        </div>
-        <div>
-          <label for="min_price">Minimum price</label>
-          <input id="min_price" name="min_price" inputmode="decimal"
-            value="{value("min_price")}" placeholder="0">
-        </div>
-        <div>
-          <label for="max_price">Maximum price</label>
-          <input id="max_price" name="max_price" inputmode="decimal"
-            value="{value("max_price")}" placeholder="10">
-        </div>
-        <div>
-          <label for="since">Since</label>
-          <input id="since" name="since" value="{value("since")}" placeholder="2026-01-01">
-        </div>
-        <div>
-          <label for="until">Until</label>
-          <input id="until" name="until" value="{value("until")}" placeholder="2026-12-31">
-        </div>
-        <div>
-          <label for="min_sales">Minimum sales</label>
-          <input id="min_sales" name="min_sales" inputmode="numeric"
-            value="{value("min_sales")}" placeholder="0">
-        </div>
-        <div>
-          <label for="min_rating">Minimum rating</label>
-          <input id="min_rating" name="min_rating" inputmode="decimal"
-            value="{value("min_rating")}" placeholder="4.5">
-        </div>
-        <div>
-          <label for="limit">Limit</label>
-          <input id="limit" name="limit" inputmode="numeric"
-            value="{value("limit")}" placeholder="50">
-        </div>
-        <div class="full">
-          <label for="output_dir">Output directory</label>
-          <input id="output_dir" name="output_dir" value="{value("output_dir")}">
-        </div>
-        <div class="full">
-          <label for="compare_file">Compare with existing catalog (optional)</label>
-          <input id="compare_file" name="compare_file" value="{value("compare_file")}"
-            placeholder="exports/acb_all_prompts.json">
-        </div>
-        <fieldset class="full">
-          <legend>Extra fields (not for txt)</legend>
-          <div class="checks">
-            {_render_extra_field_checkboxes(state.extra_fields)}
+    <form id="export-form" method="post" action="/export">
+      <div class="fields">
+        <div class="grid basics">
+          <div class="full">
+            <label for="profile">PromptBase profile</label>
+            <input id="profile" name="profile" value="{value("profile")}"
+              placeholder="e.g. @acb" aria-describedby="profile-hint" autocomplete="off"
+              autocapitalize="none" spellcheck="false" required{autofocus}>
+            <p class="hint" id="profile-hint">A username, an @name, or a profile address.</p>
           </div>
-        </fieldset>
-        <label class="checkline">
-          <input type="checkbox" name="timestamp_filenames" value="1"
-            {checked("timestamp_filenames")}>
-          Timestamp filenames
-        </label>
-        <label class="checkline">
-          <input type="checkbox" name="allow_missing_descriptions" value="1"
-            {checked("allow_missing_descriptions")}>
-          Allow partial exports
-        </label>
-        <label class="checkline">
-          <input type="checkbox" name="csv_safe" value="1"
-            {checked("csv_safe")}>
-          CSV formula protection
-        </label>
-        <label class="checkline">
-          <input type="checkbox" name="compare_csv_safe" value="1"
-            {checked("compare_csv_safe")}>
-          Comparison catalog is a protected CSV
-        </label>
+          <div>
+            <label for="item_type">Kind</label>
+            {select("item_type")}
+          </div>
+          <div>
+            <label for="mode">Mode</label>
+            {select("mode")}
+          </div>
+          <div>
+            <label for="format">Format</label>
+            {select("format")}
+          </div>
+          <div>
+            <label for="sort">Sort</label>
+            {select("sort")}
+          </div>
+        </div>
+        {_section_open(state, "filters", "Filters")}
+          <div class="grid">
+            <div>
+              <label for="price_filter">Price</label>
+              {select("price_filter")}
+            </div>
+            <div>
+              <label for="limit">Limit</label>
+              <input id="limit" name="limit" inputmode="numeric"
+                value="{value("limit")}" placeholder="e.g. 50">
+            </div>
+            <div>
+              <label for="min_price">Minimum price</label>
+              <input id="min_price" name="min_price" inputmode="decimal"
+                value="{value("min_price")}" placeholder="e.g. 0">
+            </div>
+            <div>
+              <label for="max_price">Maximum price</label>
+              <input id="max_price" name="max_price" inputmode="decimal"
+                value="{value("max_price")}" placeholder="e.g. 10">
+            </div>
+            <div>
+              <label for="domain">Domain filter</label>
+              <input id="domain" name="domain" value="{value("domain")}"
+                placeholder="e.g. text,image">
+            </div>
+            <div>
+              <label for="prompt_type">Type filter</label>
+              <input id="prompt_type" name="prompt_type" value="{value("prompt_type")}"
+                placeholder="e.g. gpt,claude">
+            </div>
+            <div>
+              <label for="since">Since</label>
+              <input id="since" name="since" value="{value("since")}" placeholder="e.g. 2026-01-01">
+            </div>
+            <div>
+              <label for="until">Until</label>
+              <input id="until" name="until" value="{value("until")}" placeholder="e.g. 2026-12-31">
+            </div>
+            <div>
+              <label for="min_sales">Minimum sales</label>
+              <input id="min_sales" name="min_sales" inputmode="numeric"
+                value="{value("min_sales")}" placeholder="e.g. 0">
+            </div>
+            <div>
+              <label for="min_rating">Minimum rating</label>
+              <input id="min_rating" name="min_rating" inputmode="decimal"
+                value="{value("min_rating")}" placeholder="e.g. 4.5">
+            </div>
+          </div>
+        </details>
+        {_section_open(state, "output", "Output options")}
+          <div class="grid">
+            <div>
+              <label for="layout">Layout</label>
+              {select("layout")}
+            </div>
+            <div>
+              <label for="output_dir">Output directory</label>
+              <input id="output_dir" name="output_dir" value="{value("output_dir")}">
+            </div>
+            <p class="hint full">The files layout writes one Markdown file per listing and needs
+              the markdown format.</p>
+            <fieldset class="full">
+              <legend>Extra fields (not for txt)</legend>
+              <div class="checks">
+                {_render_extra_field_checkboxes(state.extra_fields)}
+              </div>
+            </fieldset>
+            <div class="full stack">
+              <label class="checkline">
+                <input type="checkbox" name="timestamp_filenames" value="1"
+                  {checked("timestamp_filenames")}>
+                Timestamp filenames
+              </label>
+              <label class="checkline">
+                <input type="checkbox" name="allow_missing_descriptions" value="1"
+                  {checked("allow_missing_descriptions")}>
+                Allow partial exports
+              </label>
+              <label class="checkline">
+                <input type="checkbox" name="csv_safe" value="1"
+                  {checked("csv_safe")}>
+                CSV formula protection
+              </label>
+            </div>
+          </div>
+        </details>
+        {_section_open(state, "compare", "Compare")}
+          <div class="grid">
+            <div class="full">
+              <label for="compare_file">Compare with existing catalog (optional)</label>
+              <input id="compare_file" name="compare_file" value="{value("compare_file")}"
+                placeholder="e.g. exports/acb_all_prompts.json">
+              <p class="hint">Shows what was added, removed, or changed. Needs a mode other
+                than split.</p>
+            </div>
+            <label class="checkline full">
+              <input type="checkbox" name="compare_csv_safe" value="1"
+                {checked("compare_csv_safe")}>
+              Comparison catalog is a protected CSV
+            </label>
+          </div>
+        </details>
       </div>
       <div class="actions">
+        <span class="working">{_ICON}Reading PromptBase</span>
         <button type="submit" name="action" value="preview" class="secondary">
           Preview matches
         </button>
@@ -1001,7 +909,7 @@ def _render_preview(preview: WebPreview) -> str:
             "stops unless partial exports are allowed.</p>"
         )
     return f"""
-        <section class="notice success">
+        <section class="notice success preview">
           <h2>Preview</h2>
           <p>
             @{escape_html(preview.username)}: {preview.selected_records} selected from
@@ -1083,7 +991,8 @@ class PromptBaseWebHandler(BaseHTTPRequestHandler):
             self._send_text("ok\n")
             return
         if path in {"", "/"}:
-            self._send_html(render_form())
+            state = FormState.from_request(default_request(), theme=self._remembered_theme())
+            self._send_html(render_form(state))
             return
         if path == "/download":
             self._handle_download()
@@ -1183,7 +1092,16 @@ class PromptBaseWebHandler(BaseHTTPRequestHandler):
                 state, error=f"Unexpected error ({type(exc).__name__})."
             )
 
-        self._send_html(page, status=status)
+        # The theme is a form field, so it travels with a run; the cookie brings it back on
+        # the next visit. Its value is one of THEMES, never text from the client.
+        self._send_html(page, status=status, theme=state.values["theme"] if state else None)
+
+    def _remembered_theme(self) -> str:
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == THEME_COOKIE and value in THEMES:
+                return value
+        return SYSTEM_THEME
 
     def _exposed(self) -> bool:
         address = self.server.server_address
@@ -1303,8 +1221,8 @@ class PromptBaseWebHandler(BaseHTTPRequestHandler):
         body = self.rfile.read(content_length).decode("utf-8", errors="replace")
         return urllib.parse.parse_qs(body, keep_blank_values=True)
 
-    def _send_html(self, body: str, *, status: int = 200) -> None:
-        self._send(body, "text/html; charset=utf-8", status=status)
+    def _send_html(self, body: str, *, status: int = 200, theme: str | None = None) -> None:
+        self._send(body, "text/html; charset=utf-8", status=status, theme=theme)
 
     def _send_text(self, body: str, *, status: int = 200) -> None:
         self._send(body, "text/plain; charset=utf-8", status=status)
@@ -1346,7 +1264,13 @@ class PromptBaseWebHandler(BaseHTTPRequestHandler):
         self._send_text(f"{code} {reason}\n", status=code)
 
     def _send(
-        self, body: str, content_type: str, *, status: int, location: str | None = None
+        self,
+        body: str,
+        content_type: str,
+        *,
+        status: int,
+        location: str | None = None,
+        theme: str | None = None,
     ) -> None:
         data = body.encode("utf-8")
         self.send_response(status)
@@ -1354,12 +1278,17 @@ class PromptBaseWebHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         if location is not None:
             self.send_header("Location", location)
+        if theme is not None:
+            self.send_header(
+                "Set-Cookie",
+                f"{THEME_COOKIE}={theme}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict",
+            )
         self.send_header("X-Content-Type-Options", "nosniff")
-        # The UI uses only inline CSS and a same-origin form; deny everything
-        # else so a future markup mistake cannot load active content.
+        # The UI uses only inline CSS, a data: icon, and a same-origin form; deny
+        # everything else so a future markup mistake cannot load active content.
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; style-src 'unsafe-inline'; "
+            "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
             "form-action 'self'; base-uri 'none'",
         )
         self.send_header("X-Frame-Options", "DENY")

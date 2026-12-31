@@ -4,6 +4,7 @@ import sqlite3
 import threading
 import unittest
 from contextlib import closing, redirect_stderr, redirect_stdout
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -318,6 +319,12 @@ class RenderTests(unittest.TestCase):
         text = history.render_markdown(self.make(title="evil | title\nwith newline"))
         self.assertIn("evil \\| title with newline", text)
         self.assertNotIn("\nwith newline", text)
+
+    def test_markdown_heading_shows_the_username_as_written(self):
+        report = replace(self.make(), profile="ai_prompt_studio")
+        self.assertIn(
+            r"# PromptBase trends: @ai\_prompt\_studio (prompts)", history.render_markdown(report)
+        )
 
     def test_markdown_titles_cannot_become_html_or_links(self):
         title = '<img src=x onerror=alert(1)> [click](javascript:alert(1)) *bold* & more'
@@ -1065,6 +1072,18 @@ class CommandTests(unittest.TestCase):
         code, stdout, _ = run(["--version"])
         self.assertEqual(code, 0)
         self.assertIn("promptbase-history", stdout)
+
+
+class ExactPercentageTests(unittest.TestCase):
+    def test_a_gain_that_meets_the_rule_exactly_fires(self):
+        def seen(views):
+            return {"a": history.Observation(
+                slug="a", title="A", price=1.0, discount=0.0, views=views, sales=0,
+                downloads=0, favorites=0, rating=0.0, reviews=0)}
+
+        rule = history.parse_alert("views+0.07%")
+        self.assertEqual(len(history.evaluate_alerts([rule], seen(10_000), seen(10_007))), 1)
+        self.assertEqual(history.evaluate_alerts([rule], seen(10_000), seen(10_006)), [])
 
 
 if __name__ == "__main__":
