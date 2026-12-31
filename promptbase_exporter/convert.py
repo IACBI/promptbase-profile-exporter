@@ -345,7 +345,7 @@ def _split_tag_cell(cell: str) -> list[str]:
     if stripped.startswith("[") and stripped.endswith("]"):
         try:
             parsed = json.loads(stripped)
-        except ValueError:
+        except (ValueError, RecursionError):  # RecursionError: brackets nested very deeply
             parsed = None
         if isinstance(parsed, list) and all(isinstance(tag, str) for tag in parsed):
             return [tag.strip() for tag in parsed]

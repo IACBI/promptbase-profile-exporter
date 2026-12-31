@@ -1067,5 +1067,17 @@ class CommandTests(unittest.TestCase):
         self.assertIn("promptbase-history", stdout)
 
 
+class ExactPercentageTests(unittest.TestCase):
+    def test_a_gain_that_meets_the_rule_exactly_fires(self):
+        def seen(views):
+            return {"a": history.Observation(
+                slug="a", title="A", price=1.0, discount=0.0, views=views, sales=0,
+                downloads=0, favorites=0, rating=0.0, reviews=0)}
+
+        rule = history.parse_alert("views+0.07%")
+        self.assertEqual(len(history.evaluate_alerts([rule], seen(10_000), seen(10_007))), 1)
+        self.assertEqual(history.evaluate_alerts([rule], seen(10_000), seen(10_006)), [])
+
+
 if __name__ == "__main__":
     unittest.main()

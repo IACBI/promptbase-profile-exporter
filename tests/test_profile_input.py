@@ -81,5 +81,13 @@ class ProfilePathTests(unittest.TestCase):
                 parse_profile_input(value)
 
 
+class ControlCharacterTests(unittest.TestCase):
+    def test_every_form_refuses_a_line_break_in_the_name(self):
+        for raw in ("abc\nxyz", "@abc\u2028xyz", "abc\x1bxyz", "profile/abc%0Axyz"):
+            with self.subTest(raw=raw), \
+                    self.assertRaisesRegex(PromptBaseError, "control character"):
+                parse_profile_input(raw)
+
+
 if __name__ == "__main__":
     unittest.main()

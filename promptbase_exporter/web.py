@@ -41,7 +41,7 @@ from .formatting import (
     sorted_newest_to_oldest,
     write_rendered,
 )
-from .layout import LAYOUTS, count_files, unique_names, write_markdown_files
+from .layout import LAYOUTS, count_files, folder_name, unique_names, write_markdown_files
 from .models import EXTRA_FIELDS, ITEM_TYPE_PLURALS, ITEM_TYPES, Profile, PromptRecord
 from .pipeline import Selection, split_modes, without_description
 from .theme import FONT_STACK, MONO_STACK, SYSTEM_THEME, THEMES, theme_css
@@ -141,6 +141,7 @@ class ExportRequest:
             min_rating=self.min_rating,
             sort=self.sort,
             limit=self.limit,
+            mode=self.mode,
         )
 
 
@@ -446,6 +447,10 @@ def run_preview(
 ) -> WebPreview:
     """List what an export request would select, writing nothing."""
     profile, records, selected_records = _fetch_selection(request, fetcher)
+    # An export checks both kinds for descriptions, whichever of them it writes.
+    missing_count = len(without_description(selected_records))
+    if request.mode != "split":
+        selected_records = filter_records(selected_records, request.mode)
     image_count = len(filter_records(selected_records, "image"))
     text_count = len(filter_records(selected_records, "text"))
     return WebPreview(
@@ -456,7 +461,7 @@ def run_preview(
         text_records=text_count,
         image_records=image_count,
         other_records=len(selected_records) - image_count - text_count,
-        without_description=len(without_description(selected_records)),
+        without_description=missing_count,
         rows=tuple(
             PreviewRow(
                 title=" ".join(record.title.split()),
@@ -521,6 +526,18 @@ def run_export(
                 raise WebInputError(f"Could not load comparison catalog: {exc}") from exc
             diff = compare_catalogs(previous, filter_records(selected_records, modes[0]))
         if request.layout == "files":
+            folders = {
+                mode: request.output_dir
+                / folder_name(profile.username, mode, request.item_type, timestamp)
+                for mode in modes
+            }
+            # The output directory was confined when the form was read, but a link in the
+            # place of the catalog's own folder would still lead out of it.
+            if any(folder.exists() and _confine_to_cwd(folder) is None
+                   for folder in folders.values()):
+                raise WebInputError(
+                    "The catalog folder is a link that leaves the server's working directory."
+                )
             for mode in modes:
                 filtered = filter_records(selected_records, mode)
                 folder = files_writer(
@@ -725,7 +742,7 @@ def render_form(
           <div class="full">
             <label for="profile">PromptBase profile</label>
             <input id="profile" name="profile" value="{value("profile")}"
-              placeholder="@acb" aria-describedby="profile-hint" autocomplete="off"
+              placeholder="e.g. @acb" aria-describedby="profile-hint" autocomplete="off"
               autocapitalize="none" spellcheck="false" required{autofocus}>
             <p class="hint" id="profile-hint">A username, an @name, or a profile address.</p>
           </div>
@@ -755,45 +772,45 @@ def render_form(
             <div>
               <label for="limit">Limit</label>
               <input id="limit" name="limit" inputmode="numeric"
-                value="{value("limit")}" placeholder="50">
+                value="{value("limit")}" placeholder="e.g. 50">
             </div>
             <div>
               <label for="min_price">Minimum price</label>
               <input id="min_price" name="min_price" inputmode="decimal"
-                value="{value("min_price")}" placeholder="0">
+                value="{value("min_price")}" placeholder="e.g. 0">
             </div>
             <div>
               <label for="max_price">Maximum price</label>
               <input id="max_price" name="max_price" inputmode="decimal"
-                value="{value("max_price")}" placeholder="10">
+                value="{value("max_price")}" placeholder="e.g. 10">
             </div>
             <div>
               <label for="domain">Domain filter</label>
               <input id="domain" name="domain" value="{value("domain")}"
-                placeholder="text,image">
+                placeholder="e.g. text,image">
             </div>
             <div>
               <label for="prompt_type">Type filter</label>
               <input id="prompt_type" name="prompt_type" value="{value("prompt_type")}"
-                placeholder="gpt,claude">
+                placeholder="e.g. gpt,claude">
             </div>
             <div>
               <label for="since">Since</label>
-              <input id="since" name="since" value="{value("since")}" placeholder="2026-01-01">
+              <input id="since" name="since" value="{value("since")}" placeholder="e.g. 2026-01-01">
             </div>
             <div>
               <label for="until">Until</label>
-              <input id="until" name="until" value="{value("until")}" placeholder="2026-12-31">
+              <input id="until" name="until" value="{value("until")}" placeholder="e.g. 2026-12-31">
             </div>
             <div>
               <label for="min_sales">Minimum sales</label>
               <input id="min_sales" name="min_sales" inputmode="numeric"
-                value="{value("min_sales")}" placeholder="0">
+                value="{value("min_sales")}" placeholder="e.g. 0">
             </div>
             <div>
               <label for="min_rating">Minimum rating</label>
               <input id="min_rating" name="min_rating" inputmode="decimal"
-                value="{value("min_rating")}" placeholder="4.5">
+                value="{value("min_rating")}" placeholder="e.g. 4.5">
             </div>
           </div>
         </details>
@@ -839,7 +856,7 @@ def render_form(
             <div class="full">
               <label for="compare_file">Compare with existing catalog (optional)</label>
               <input id="compare_file" name="compare_file" value="{value("compare_file")}"
-                placeholder="exports/acb_all_prompts.json">
+                placeholder="e.g. exports/acb_all_prompts.json">
               <p class="hint">Shows what was added, removed, or changed. Needs a mode other
                 than split.</p>
             </div>

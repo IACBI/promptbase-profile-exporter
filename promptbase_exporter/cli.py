@@ -783,6 +783,7 @@ def normalize_options(args: argparse.Namespace) -> RunOptions:
             min_rating=args.min_rating,
             sort=args.sort,
             limit=args.limit,
+            mode=args.mode,
         ),
         export_format=export_format,
         extra_fields=extra_fields,

@@ -46,6 +46,13 @@ class SelectionTests(unittest.TestCase):
         selected = Selection(domains=frozenset({"text"}), limit=1).apply(RECORDS)
         self.assertEqual(slugs(selected), ["middle"])
 
+    def test_limit_counts_the_kind_a_single_mode_writes(self):
+        self.assertEqual(slugs(Selection(limit=1, mode="text").apply(RECORDS)), ["middle"])
+        self.assertEqual(slugs(Selection(limit=5, mode="image").apply(RECORDS)), ["newest"])
+        for mode in ("split", "all"):  # one limit for the whole selection
+            with self.subTest(mode=mode):
+                self.assertEqual(slugs(Selection(limit=1, mode=mode).apply(RECORDS)), ["newest"])
+
     def test_price_modes(self):
         self.assertEqual(slugs(Selection(price="free").apply(RECORDS)), ["middle"])
         self.assertEqual(slugs(Selection(price="paid").apply(RECORDS)), ["newest", "oldest"])
@@ -109,6 +116,7 @@ class SurfacesAgreeTests(unittest.TestCase):
         cases = [
             ([], {}),
             (["--sort", "views", "--limit", "5"], {"sort": "views", "limit": "5"}),
+            (["--mode", "text", "--limit", "5"], {"mode": "text", "limit": "5"}),
             (["--free-only"], {"price_filter": "free"}),
             (["--paid-only", "--sort", "price"], {"price_filter": "paid", "sort": "price"}),
             (["--min-price", "3", "--max-price", "5"], {"min_price": "3", "max_price": "5"}),

@@ -298,15 +298,18 @@ def csv_rows(text: str) -> Iterator[dict[str, str]]:
 
     A malformed file raises ValueError, as every other catalog reader does, and so does
     one without a ``title`` column, which every version of the exporter has written.
+    ``strict`` is what refuses a quoted cell that never ends, as in a truncated file.
     """
     # Without the BOM stripped, the first column name would read as "\ufefftitle".
-    reader = csv.DictReader(io.StringIO(text.removeprefix(UTF8_BOM)))
+    reader = csv.DictReader(io.StringIO(text.removeprefix(UTF8_BOM)), strict=True)
     try:
         if reader.fieldnames and "title" not in reader.fieldnames:
             raise ValueError(
                 "the CSV header has no title column, so this is not a PromptBase catalog, "
                 "or it was saved with a separator other than a comma"
             )
+        if len(set(reader.fieldnames or ())) != len(reader.fieldnames or ()):
+            raise ValueError("the CSV header names a column twice")
         for row in reader:
             if None in row:
                 # DictReader files the surplus of a row longer than the header
@@ -523,7 +526,7 @@ def csv_unescape_formula(value: str) -> str:
 
 _HTML_PAGE_STYLE = """
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; scroll-padding-top: 7.5rem; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 1rem/1.6 var(--sans); }
 main { max-width: 56rem; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; }
 h1 { margin: 0; font-size: 1.625rem; line-height: 1.25; letter-spacing: -0.015em; }
@@ -543,12 +546,14 @@ input, select { min-height: 2.75rem; padding: 0.5rem 0.75rem; font: inherit;
 ::placeholder { color: var(--muted); opacity: 1; }
 ol { list-style: none; margin: 0; padding: 0; background: var(--panel);
   border: 1px solid var(--line); border-radius: 12px; }
-.prompt { padding: 1.5rem; border-bottom: 1px solid var(--line);
+.prompt { padding: 1.5rem; border-bottom: 1px solid var(--line); overflow-wrap: anywhere;
   content-visibility: auto; contain-intrinsic-size: auto 20rem; }
+/* Not list items: with content-visibility, their counters make layout time quadratic. */
+.prompt:not([hidden]) { display: block; }
 .prompt:last-child { border-bottom: 0; }
 .prompt h2 { margin: 0; font-size: 1.1875rem; line-height: 1.35; }
 .facts { margin: 0.3rem 0 0.85rem; color: var(--muted); font-size: 0.875rem; }
-.description { max-width: 72ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.description { max-width: 72ch; white-space: pre-wrap; }
 @media (max-width: 40rem) { main { padding: 1rem 0.75rem 2rem; }
   .prompt { padding: 1.15rem 1rem; } }
 @media print { .tools input, .theme { display: none; } .tools { position: static; }
@@ -593,7 +598,10 @@ _HTML_SCRIPT = """
     function filter() {
       var needle = box.value.trim().toLowerCase();
       var shown = 0;
-      texts = texts || items.map(function (item) { return item.textContent.toLowerCase(); });
+      texts = texts || items.map(function (item) {
+        var parts = Array.prototype.slice.call(item.firstElementChild.children);
+        return parts.map(function (part) { return part.textContent; }).join("\\n").toLowerCase();
+      });
       items.forEach(function (item, index) {
         var hit = !needle || texts[index].indexOf(needle) !== -1;
         if (item.hidden === hit) { item.hidden = !hit; }
@@ -956,6 +964,7 @@ def infer_format_from_path(path: Path) -> str:
 # The gap after "Title:" is spaces and tabs only: with \s* a blank title ("Title: " followed
 # by "Description:") let the lazy title run on into the next record.
 _TXT_HEADER = re.compile(r"(?m)^\d+\.\s*\nTitle:[ \t]*(?P<title>(?s:.*?))\nDescription:\n")
+_TXT_DESCRIPTION = "\nDescription:\n"
 # Where a description ends: the start of anything that looks like the next record.
 _TXT_BOUNDARY = re.compile(r"(?m)^\d+\.\s*\nTitle:")
 
@@ -986,7 +995,10 @@ def scan_txt_catalog(text: str) -> tuple[list[dict[str, str]], list[tuple[int, s
     skipped: list[tuple[int, str]] = []
     position = 0
     cursor = 0  # where the last record's span ended
-    while (header := _TXT_HEADER.search(text, position)) is not None:
+    # A header needs a "Description:" line, so none can start past the last one. Without
+    # the bound, each "1." and "Title:" pair there would scan the rest of the text.
+    last = text.rfind(_TXT_DESCRIPTION) + len(_TXT_DESCRIPTION)
+    while (header := _TXT_HEADER.search(text, position, last)) is not None:
         skipped.append((cursor, text[cursor : header.start()]))
         boundary = _TXT_BOUNDARY.search(text, header.end())
         position = boundary.start() if boundary is not None else len(text)

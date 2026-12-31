@@ -80,6 +80,23 @@ class RunPreviewTests(unittest.TestCase):
         self.assertEqual([row.title for row in preview.rows], ["Newest"])
         self.assertEqual((preview.total_records, preview.selected_records), (3, 1))
 
+    def test_one_mode_lists_only_the_kind_it_writes(self):
+        for mode, titles in (("text", ["Middle", "Oldest"]), ("image", ["Newest"])):
+            with self.subTest(mode):
+                preview = run_preview(
+                    ExportRequest(profile_input="acb", mode=mode), fetcher=fetcher_for(RECORDS)
+                )
+                self.assertEqual([row.title for row in preview.rows], titles)
+                self.assertEqual(preview.selected_records, len(titles))
+                # An export stops on this one in either mode.
+                self.assertEqual(preview.without_description, 1)
+
+    def test_a_kind_the_profile_does_not_have_previews_as_none(self):
+        request = ExportRequest(profile_input="acb", mode="image")
+        preview = run_preview(request, fetcher=fetcher_for(RECORDS[1:]))
+        self.assertEqual((preview.selected_records, preview.rows), (0, ()))
+        self.assertIn("0 selected from", render_form(preview=preview))
+
     def test_only_the_first_rows_are_listed_but_the_counts_cover_everything(self):
         many = [
             record(f"p{i:03d}", created=2_000_000_000_000 - i) for i in range(PREVIEW_ROWS + 25)

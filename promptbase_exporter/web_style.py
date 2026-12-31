@@ -4,7 +4,7 @@ from __future__ import annotations
 
 WEB_STYLE = """
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; scrollbar-gutter: stable; }
+html { -webkit-text-size-adjust: 100%; scrollbar-gutter: stable; scroll-padding-bottom: 6rem; }
 body {
   margin: 0;
   background: var(--bg);
@@ -127,7 +127,7 @@ button:hover { box-shadow: 0 0 0 3px color-mix(in srgb, var(--link) 30%, transpa
 
 /* Shown from the press of a button until the answer replaces the page. :active ends with
    the press, so leaving the state is what is delayed; the delay also bounds it should the
-   browser never leave the page. */
+   browser never leave the page. A run started with Enter has no press to show. */
 .working {
   display: flex;
   align-items: center;
@@ -135,9 +135,11 @@ button:hover { box-shadow: 0 0 0 3px color-mix(in srgb, var(--link) 30%, transpa
   margin-right: auto;
   color: var(--muted);
   visibility: hidden;
-  transition: visibility 0s 10s;
+  transition: visibility 0s 30s;
 }
 form:valid:has(button:active) .working { visibility: visible; transition: visibility 0s; }
+/* Going back restores the page as it was left; the transition that reveals it resets this. */
+:root:active-view-transition .working { visibility: hidden; transition: none; }
 .working .icon { width: 1.5rem; height: 1.5rem; }
 
 .notice { padding: 1.5rem; }
@@ -179,13 +181,14 @@ pre {
 @container (min-width: 40rem) {
   .basics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
-@media (min-width: 64rem) {
+@media (min-width: 64rem) and (min-height: 32rem) {
   main.with-outcome { grid-template-columns: minmax(0, 1fr) 24rem; }
   .with-outcome form {
     position: sticky;
     top: 1rem;
     max-height: calc(100vh - 6.25rem);
     overflow-y: auto;
+    scroll-padding-bottom: 8.5rem;
   }
   .with-outcome .actions { justify-content: stretch; }
   .with-outcome .actions button { flex: 1; padding-inline: 0.75rem; white-space: nowrap; }
@@ -208,8 +211,13 @@ pre {
 
 /* Motion: the form glides to its place beside the results, a section unfolds, and the
    catalog mark writes its three lines while PromptBase is being read. */
+@view-transition { navigation: auto; }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) {
+    animation: none;
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
-  @view-transition { navigation: auto; }
   ::view-transition-group(export-form) {
     animation-duration: 0.36s;
     animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
@@ -219,6 +227,7 @@ pre {
   details::details-content {
     height: 0;
     overflow: clip;
+    overflow-clip-margin: 6px;
     transition: height 0.22s cubic-bezier(0.2, 0, 0, 1), content-visibility 0.22s allow-discrete;
   }
   details[open]::details-content { height: auto; }

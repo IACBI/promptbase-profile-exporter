@@ -346,7 +346,7 @@ Before the first run, set the repository's Pages source to **GitHub Actions**
 | `max-price` | Empty | Optional maximum price. |
 | `min-sales` | Empty | Optional minimum number of sales. |
 | `min-rating` | Empty | Optional minimum rating. |
-| `limit` | Empty | Optional maximum number of prompts after filtering and sorting. |
+| `limit` | Empty | Optional maximum number of prompts after filtering and sorting. With mode `text` or `image`, it counts prompts of that kind. |
 | `since` | Empty | Optional inclusive created-date filter such as `2026-01-01`. |
 | `until` | Empty | Optional inclusive created-date filter such as `2026-12-31`. |
 | `output-file` | Empty | Write a single catalog to this exact path. Requires `mode` other than `split`. |

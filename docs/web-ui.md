@@ -47,7 +47,7 @@ filled it in; on a wide window the two sit side by side. That includes a run tha
 naming the field, and nothing else has to be entered again. Loading `/export` directly,
 for example from a restored tab, takes you back to the empty form.
 
-The first row holds what every run needs. Filters, output options, and the comparison
+The fields every run needs are at the top. Filters, output options, and the comparison
 are folded below it, and a section with something set in it opens by itself and says how
 many fields are set.
 
@@ -64,12 +64,14 @@ The menu at the top right changes the colours of the page at once:
 | `graphite` | Dark, neutral grey |
 | `lamplight` | Dark, warm, with little blue for the evening |
 
-Text, links, and field borders meet the WCAG AA contrast minimums in every theme. The
-choice travels with a preview or an export, and the server then remembers it in a cookie
+Text, links, and field borders meet the WCAG AA contrast minimums in every theme. To keep
+a theme, preview or export with it: the server then stores it in a cookie
 (`promptbase_exporter_theme`) that holds the theme name and nothing else. The
 [HTML catalog](cli.md#output-formats) offers the same themes.
 
-While a run is under way, the form says "Reading PromptBase". If your system asks for
+After you press **Preview matches** or **Export**, the form says "Reading PromptBase" until
+the answer arrives, for 30 seconds at most; a longer run carries on after that. A run
+started with Enter shows only your browser's own loading sign. If your system asks for
 reduced motion, that message and everything else on the page stays still.
 
 ## Previewing before you export
@@ -114,8 +116,9 @@ using it:
   port of the same machine is refused too, and so is `Origin: null`, which
   sandboxed frames send.
 - **Writes stay in the working directory.** The output directory must be
-  inside the folder the server was started in; absolute paths and `..`
-  traversal are rejected. Paths are checked before they touch the
+  inside the folder the server was started in; a path that leads out of it,
+  absolute or through `..`, is rejected, and so is a link that does. With the files
+  layout the same goes for the catalog's own folder. Paths are checked before they touch the
   filesystem, so a network path such as `//host/share` is refused without the
   server ever contacting that host. `~` is not expanded: `~/exports` is a
   folder named `~` inside the working directory, not your home directory.

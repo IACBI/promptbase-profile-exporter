@@ -149,17 +149,22 @@ def _username(profile_input: str) -> str:
             )
         path_parts = [part for part in parsed.path.split("/") if part]
         if len(path_parts) >= 2 and path_parts[0].lower() == "profile":
-            username = urllib.parse.unquote(path_parts[1]).strip().lstrip("@")
-            # "%0A" would otherwise put a line break in every message naming the profile.
-            if _CONTROL_CHARACTERS.search(username) or len(username.splitlines()) > 1:
-                raise PromptBaseError("Profile URL has a control character in the username.")
-            return username
+            return _checked_username(
+                urllib.parse.unquote(path_parts[1]).strip().lstrip("@"), "Profile URL"
+            )
         raise PromptBaseError(
             "Expected a PromptBase profile URL like "
             "https://promptbase.com/profile/username."
         )
 
-    return raw.lstrip("@")
+    return _checked_username(raw.lstrip("@"), "Profile")
+
+
+def _checked_username(username: str, source: str) -> str:
+    """``username``, refused if it would put a line break in every message naming it."""
+    if _CONTROL_CHARACTERS.search(username) or len(username.splitlines()) > 1:
+        raise PromptBaseError(f"{source} has a control character in the username.")
+    return username
 
 
 def firestore_value(value: dict[str, Any]) -> Any:

@@ -537,7 +537,9 @@ def evaluate_alerts(
                 if gain <= 0:
                     continue
                 if rule.percent:
-                    if old <= 0 or gain * 100 < rule.amount * old:
+                    # In decimal: 0.07 * 10000 is just above 700 in binary, so a gain that
+                    # meets the rule exactly would be missed.
+                    if old <= 0 or gain * 100 < Decimal(repr(rule.amount)) * old:
                         continue
                 elif gain < rule.amount:
                     continue
@@ -596,9 +598,12 @@ def summarize(
         raise HistoryError(
             f"no snapshots of {kind} for " + ", ".join(f"@{name}" for name in missing)
         )
+    by_profile: dict[str, list[Snapshot]] = {}
+    for snap in snapshots:
+        by_profile.setdefault(snap.profile, []).append(snap)
     summaries = []
     for name in wanted:
-        own = [snap for snap in snapshots if snap.profile == name]
+        own = by_profile[name]
         latest = own[-1]
         observations = load_observations(connection, latest.id)
         summed = _totals(observations)

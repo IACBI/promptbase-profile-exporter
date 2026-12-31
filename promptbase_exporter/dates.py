@@ -22,6 +22,9 @@ def parse_datetime_ms(value: str, *, end_of_day: bool) -> int:
                 tzinfo=timezone.utc,
             )
         else:
+            if _is_date(raw):
+                # Python 3.11 reads "20261231" too, as midnight: --until would drop that day.
+                raise ValueError("a date without a time must be YYYY-MM-DD")
             parsed_datetime = datetime.fromisoformat(raw.replace("Z", "+00:00"))
             if parsed_datetime.tzinfo is None:
                 parsed_datetime = parsed_datetime.replace(tzinfo=timezone.utc)
@@ -33,3 +36,11 @@ def parse_datetime_ms(value: str, *, end_of_day: bool) -> int:
             f"invalid date/datetime '{value}'. Use YYYY-MM-DD or ISO datetime."
         ) from exc
     return int(parsed_datetime.timestamp() * 1000)
+
+
+def _is_date(text: str) -> bool:
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True

@@ -7,22 +7,50 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - Themes: `daylight`, `sage`, `midnight`, `graphite`, and `lamplight`, or `system` to follow
-  your light or dark setting. The web UI and the HTML catalog have a menu for them and
-  remember the choice; the web UI does it with a cookie that holds only the theme name.
-- The web UI says "Reading PromptBase" while a run is under way.
+  your light or dark setting. The web UI and the HTML catalog have a menu for them. The
+  catalog remembers your choice in the browser; the web UI keeps it, when you preview or
+  export, in a cookie that holds only the theme name.
+- The web UI says "Reading PromptBase" after you press **Preview matches** or **Export**, for
+  up to 30 seconds.
 
 ### Changed
 
-- The web UI is laid out again. The fields every run needs come first; filters, output
+- The web UI has a new layout. The fields every run needs come first; filters, output
   options, and the comparison fold away and open by themselves when something in them is
   set. On a wide window the results sit beside the form instead of pushing it off the page,
   and a long preview scrolls inside its own table.
-- The HTML catalog keeps its search box in view, says how many prompts match next to it, and
-  opens and filters large catalogs faster. **An HTML catalog you keep under version control
-  changes once in full** on its next export; `--compare` and `--update-file` still read older
-  ones.
+- The HTML catalog keeps its search box in view and says next to it how many prompts match.
+  **If you keep an HTML catalog under version control, expect the whole file to change on its
+  next export**; `--compare` and `--update-file` still read older ones.
 - The `pb-history` HTML reports and the project site use the same colours and type, and a
   report gives its snapshot times as `2026-12-31 12:00 UTC`.
+- `--limit` with `--mode text` or `--mode image` counts prompts of that kind. The limit used to
+  be taken from both kinds first, so `--mode text --limit 10` could write fewer than ten.
+- A CSV catalog with broken quoting or a repeated column name is refused with an error. It used
+  to load with wrong values.
+- `--since` and `--until`, also in the web form and the Action, refuse a date written without
+  separators, such as `20261231`, on every Python version. Python 3.10 already refused it.
+
+### Fixed
+
+- Filtering an HTML catalog of several thousand prompts no longer freezes the page for seconds,
+  and a search no longer matches across two fields.
+- A very long word in a title wraps on a phone in the HTML catalog.
+- With mode `text` or `image`, **Preview matches** lists only prompts of that kind, as the
+  export does.
+- `pb-history` compares a percentage alert exactly, so a change right at the threshold counts,
+  and its report no longer slows down with the square of the number of profiles.
+- Reading a large TXT catalog without the expected header takes time in proportion to its size.
+- `pb-convert` reads a deeply nested tag cell as plain text instead of stopping with a traceback.
+
+### Security
+
+- The web UI's one-file-per-prompt layout refuses a catalog folder that is a link to somewhere
+  outside the working directory.
+- A username with a line break or another control character is refused, so it cannot add lines
+  to a catalog or a workflow log.
+- The GitHub Action runs its own Python steps in isolated mode, so a file in the checked-out
+  repository cannot take the place of a standard library module.
 
 ## 0.15.3 - 2026-12-25
 
