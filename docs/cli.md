@@ -275,8 +275,9 @@ jq -c 'select(.sales > 0) | {slug, sales}' exports/acb_all_prompts.ndjson
 ```
 
 **HTML** is a single self-contained page: a readable catalog with a search box
-that filters prompts as you type, in light or dark mode, with no external
-files or network requests. Every value is HTML-escaped, and the page also
+that filters prompts as you type, with no external files or network requests.
+It follows your system's light or dark mode, or one of five themes from its menu,
+which your browser remembers. Every value is HTML-escaped, and the page also
 embeds the full records as JSON, so it works with `--compare`,
 `--update-file`, and `pb-diff` like the JSON and CSV formats.
 

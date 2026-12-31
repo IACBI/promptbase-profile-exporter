@@ -29,6 +29,7 @@ from .console import make_output_safe, printable
 from .formatting import escape_html, same_file
 from .formatting import escape_markdown as _cell
 from .models import ITEM_TYPE_PLURALS, ITEM_TYPES, PromptRecord
+from .theme import FONT_STACK, MONO_STACK, theme_css
 
 # Version 1 files (no stored totals) are still read; a snapshot taken into one
 # upgrades it to the current version.
@@ -894,14 +895,40 @@ def _span(series: list[tuple[datetime, dict[str, int]]], counter: str) -> str:
     return f": {series[0][1][counter]} to {series[-1][1][counter]} over {len(series)} snapshots"
 
 
-_PAGE_STYLE = (
-    ":root{color-scheme:light dark;--line:#8884}body{font:16px/1.5 system-ui,sans-serif;"
-    "max-width:920px;margin:2rem auto;padding:0 1rem}table{border-collapse:collapse;width:100%}"
-    "td,th{border-top:1px solid var(--line);padding:.4rem .5rem;text-align:right}"
-    "td:first-child,th:first-child{text-align:left}.chart{width:100%;max-width:360px;height:auto}"
-    "figure{display:inline-block;margin:0 1rem 1rem 0}code{font-size:.85em}"
-    ".scroll{overflow-x:auto}figcaption{font-size:.85em}"
-)
+_PAGE_STYLE = theme_css() + f":root {{ --sans: {FONT_STACK}; --mono: {MONO_STACK}; }}" + """
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { max-width: 60rem; margin: 0 auto; padding: 1.5rem 1.25rem 3rem;
+  background: var(--bg); color: var(--text); font: 1rem/1.6 var(--sans); }
+h1 { margin: 0; font-size: 1.625rem; line-height: 1.25; letter-spacing: -0.015em; }
+h2 { margin: 2.25rem 0 0.75rem; font-size: 1.25rem; line-height: 1.3; }
+p { margin: 0.4rem 0 1.5rem; color: var(--muted); }
+code { font-family: var(--mono); font-size: 0.8125rem; color: var(--muted);
+  overflow-wrap: anywhere; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 1rem; margin-bottom: 1rem; }
+figure { margin: 0; padding: 1rem 1.15rem; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 12px; }
+figcaption { font-size: 0.9375rem; line-height: 1.45; }
+.chart { display: block; width: 100%; height: auto; margin-top: 0.5rem; color: var(--link); }
+.scroll{overflow-x:auto}
+.scroll { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 0.6rem 1.15rem; border-bottom: 1px solid var(--line); text-align: right;
+  vertical-align: top; }
+th { color: var(--muted); font-size: 0.9375rem; font-weight: 600; white-space: nowrap; }
+tbody tr:last-child td { border-bottom: 0; }
+td:first-child, th:first-child { text-align: left; }
+ul { margin: 0; padding-left: 1.25rem; }
+li { margin: 0.3rem 0; }
+td code { display: block; }
+@media (max-width: 40rem) { th, td { padding: 0.6rem 0.75rem; } }
+"""
+
+
+def _when(snapshot: Snapshot) -> str:
+    """The time of a snapshot to the minute, for a reader rather than a parser."""
+    return snapshot.taken_at.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
 def render_html(report: Report) -> str:
@@ -948,10 +975,10 @@ def render_html(report: Report) -> str:
         f"{_PAGE_STYLE}"
         "</style></head><body>"
         f"<h1>PromptBase trends: {_h(_heading(report))}</h1>"
-        f"<p>From snapshot {report.baseline.id} ({_h(report.baseline.taken_at.isoformat())}) to "
-        f"snapshot {report.latest.id} ({_h(report.latest.taken_at.isoformat())}): "
+        f"<p>From snapshot {report.baseline.id} ({_when(report.baseline)}) to "
+        f"snapshot {report.latest.id} ({_when(report.latest)}): "
         f"{_h(describe_duration(report.days))}.</p>"
-        f"{alerts}{charts}"
+        f'{alerts}<div class="charts">{charts}</div>'
         '<div class="scroll"><table><thead><tr><th>Measure</th><th>Before</th><th>Now</th>'
         f"<th>Change</th></tr></thead><tbody>{totals}</tbody></table></div>"
         f"<h2>Top movers by {_h(report.metric)}</h2>"

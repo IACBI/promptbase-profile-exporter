@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 
 from promptbase_exporter import web
 from promptbase_exporter.models import Profile, PromptRecord
+from promptbase_exporter.theme import PALETTES
 from promptbase_exporter.web import (
     PREVIEW_ROWS,
     ExportRequest,
@@ -24,6 +25,7 @@ from promptbase_exporter.web import (
     run_export,
     run_preview,
 )
+from tests.contrast import contrast
 from tests.scratch import use_scratch_working_directory
 
 SECURITY_HEADERS = ("Content-Security-Policy", "X-Frame-Options",
@@ -351,6 +353,7 @@ class KeepsTheSubmittedFormTests(LiveServerCase):
         "min_rating": ["4.5"],
         "limit": ["ten"],
         "output_dir": ["../elsewhere"],
+        "theme": ["sage"],
         "compare_file": ["old.json"],
         "extra_fields": ["tags", "engine"],
         "timestamp_filenames": ["1"],
@@ -377,7 +380,7 @@ class KeepsTheSubmittedFormTests(LiveServerCase):
         self.assertNotIn("checked>", body)
 
     def test_an_unknown_option_falls_back_to_the_default(self):
-        selects = ("item_type", "layout", "mode", "format", "sort", "price_filter")
+        selects = ("item_type", "layout", "mode", "format", "sort", "price_filter", "theme")
         defaults = _FormReader(render_form()).fields
         status, body = self.post({"profile": "@acb", **dict.fromkeys(selects, "bogus")})
         self.assertEqual(status, 400)
@@ -390,7 +393,9 @@ class KeepsTheSubmittedFormTests(LiveServerCase):
     def test_hostile_values_are_escaped_in_every_field(self):
         texts = [
             name for name, value in _FormReader(render_form()).fields.items()
-            if name not in ("item_type", "layout", "mode", "format", "sort", "price_filter")
+            if name not in (
+                "item_type", "layout", "mode", "format", "sort", "price_filter", "theme",
+            )
         ]
         self.assertGreater(len(texts), 10)
         fields = dict.fromkeys(self.SUBMITTED, self.HOSTILE)
@@ -422,6 +427,75 @@ class KeepsTheSubmittedFormTests(LiveServerCase):
                 )
 
 
+class ThemeTests(LiveServerCase):
+    def theme(self, page):
+        return _FormReader(page.decode()).fields["theme"]
+
+    def cookie(self, value):
+        return {"Cookie": f"other=1; {web.THEME_COOKIE}={value}"}
+
+    def test_a_run_keeps_the_theme_and_remembers_it_for_the_next_visit(self):
+        body = urllib.parse.urlencode({"profile": "acb", "action": "preview", "theme": "sage"})
+        status, headers, page = self.request("POST", "/export", body=body, headers={
+            "Content-Type": "application/x-www-form-urlencoded"})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.theme(page), ["sage"])
+        cookie = headers["Set-Cookie"]
+        self.assertTrue(cookie.startswith(f"{web.THEME_COOKIE}=sage; "))
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("SameSite=Strict", cookie)
+        _, headers, page = self.request("GET", "/", headers=self.cookie("sage"))
+        self.assertEqual(self.theme(page), ["sage"])
+        self.assertNotIn("Set-Cookie", headers)
+
+    def test_an_unknown_theme_is_never_echoed(self):
+        for value in ("neon", '"><script>', "", "sage\tx"):
+            with self.subTest(value=value):
+                _, _, page = self.request("GET", "/", headers=self.cookie(value))
+                self.assertEqual(self.theme(page), ["system"])
+        body = urllib.parse.urlencode({"theme": "sage\r\nX-Injected: 1"})
+        _, headers, page = self.request("POST", "/export", body=body)
+        self.assertEqual(self.theme(page), ["system"])
+        self.assertNotIn("X-Injected", headers)
+        self.assertTrue(headers["Set-Cookie"].startswith(f"{web.THEME_COOKIE}=system; "))
+
+    def test_a_refused_request_sets_no_cookie(self):
+        status, headers, _ = self.request(
+            "POST", "/export", body="theme=sage", headers={"Origin": "http://evil.example"})
+        self.assertEqual(status, 403)
+        self.assertNotIn("Set-Cookie", headers)
+
+    def test_every_theme_has_a_style_and_the_page_has_no_script(self):
+        page = render_form()
+        for name in PALETTES:
+            self.assertIn(f'option[value="{name}"]:checked', page)
+        self.assertNotIn("<script", page)
+
+
+class SectionTests(unittest.TestCase):
+    def open_sections(self, **form):
+        page = render_form(web.FormState.from_form(form))
+        return re.findall(
+            r'<details open><summary>([\w ]+) <span class="count">(\d+) set</span>', page)
+
+    def test_a_section_is_folded_until_something_in_it_is_set(self):
+        self.assertEqual(self.open_sections(profile="acb", format="json"), [])
+        self.assertEqual(render_form().count("<details>"), 3)
+        self.assertEqual(
+            self.open_sections(min_price="abc", limit="5", csv_safe="1", extra_fields=["tags"],
+                               compare_file="old.json"),
+            [("Filters", "2"), ("Output options", "2"), ("Compare", "1")],
+        )
+
+    def test_every_field_below_the_first_row_belongs_to_a_section(self):
+        fields = {name for names in web._SECTION_FIELDS.values() for name in names}
+        known = set(web.FormState.from_request(web.default_request()).values)
+        known |= {*web._CHECKBOXES, "extra_fields"}
+        self.assertEqual(
+            known - fields, {"profile", "item_type", "mode", "format", "sort", "theme"})
+        self.assertLessEqual(fields, known)
+
+
 class PageTitleTests(LiveServerCase):
     def title(self, page):
         return re.search(r"<title>(.*?)</title>", page)[1]
@@ -440,31 +514,26 @@ class PageTitleTests(LiveServerCase):
         self.assertEqual(self.title(render_form(result=result)), f"Export complete - {product}")
 
 
-def _contrast(first, second):
-    """WCAG 2 contrast ratio of two ``#rrggbb`` colours."""
-    def luminance(colour):
-        channels = [int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
-        linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
-        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
-
-    light, dark = sorted((luminance(first), luminance(second)), reverse=True)
-    return (light + 0.05) / (dark + 0.05)
-
-
 class ContrastTests(unittest.TestCase):
     def themes(self):
-        blocks = re.findall(r":root \{(.*?)\}", render_form(), re.DOTALL)
-        light, dark = (dict(re.findall(r"--([\w-]+): (#\w{6});", block)) for block in blocks)
-        return {"light": light, "dark": {**light, **dark}}
+        """Every palette the page carries: the system pair and the named themes."""
+        blocks = re.findall(r"(:root\S*(?: \S+)?) \{([^{}]*--bg:[^{}]*)\}", render_form())
+        self.assertEqual(len(blocks), 2 + len(PALETTES))
+        return {
+            f"{index} {selector}": dict(re.findall(r"--([\w-]+): (#\w{6});", block))
+            for index, (selector, block) in enumerate(blocks)
+        }
 
     def test_text_and_control_borders_reach_the_wcag_minimum(self):
         for theme, colours in self.themes().items():
-            for name, minimum in (("text", 4.5), ("muted", 4.5), ("accent", 4.5),
+            for name, minimum in (("text", 4.5), ("muted", 4.5), ("link", 4.5),
                                   ("danger", 4.5), ("field", 3.0)):
                 with self.subTest(theme=theme, colour=name):
-                    self.assertGreaterEqual(_contrast(colours[name], colours["panel"]), minimum)
+                    self.assertGreaterEqual(contrast(colours[name], colours["panel"]), minimum)
             with self.subTest(theme=theme, colour="button"):
-                self.assertGreaterEqual(_contrast("#ffffff", colours["button"]), 4.5)
+                self.assertGreaterEqual(
+                    contrast(colours["on-button"], colours["button"]), 4.5
+                )
 
     def test_the_colours_are_used_where_they_were_measured(self):
         css = " ".join(render_form().split())

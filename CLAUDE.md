@@ -61,7 +61,11 @@ a CLI, a local web UI, and a composite GitHub Action.
 - `convert.py` — `pb-convert`: rewrite a saved JSON/NDJSON/CSV/HTML catalog in another
   format offline. It must match a direct export byte for byte and never invent
   missing values (TXT/Markdown sources are refused).
-- `web.py` — stdlib `http.server` UI; mirrors CLI options as a form.
+- `theme.py` — the colour palettes shared by the web UI, the HTML catalog, and the
+  `pb-history` HTML reports. `site/index.html` repeats the system pair; `tests/test_theme.py`
+  checks contrast and that the two agree.
+- `web.py` — stdlib `http.server` UI; mirrors CLI options as a form. Its style sheet is
+  `web_style.py`. The page has no script on purpose: themes and the busy state are CSS only.
 - `__main__.py` — `python -m promptbase_exporter` entry point.
 
 Outside the package:
@@ -148,6 +152,8 @@ These touch several files; the `.claude/skills/` skills encode the full steps:
   `Content-Security-Policy: sandbox`, because HTML exports are served too.
 - The compare/write/validate phase of an export runs under `_EXPORT_LOCK` so
   concurrent requests cannot interleave writes to the same files.
+- Pages contain no script, and the Content-Security-Policy allows none. The only cookie is
+  the theme (`THEME_COOKIE`), whose value is always one of `THEMES`.
 - Every response carries the security headers in `_send`; `send_error` routes the
   server's own errors through it too. Pages show paths relative to the working
   directory (`_shown_path`). New endpoints must keep equivalent protections.

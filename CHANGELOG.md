@@ -4,6 +4,26 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Added
+
+- Themes: `daylight`, `sage`, `midnight`, `graphite`, and `lamplight`, or `system` to follow
+  your light or dark setting. The web UI and the HTML catalog have a menu for them and
+  remember the choice; the web UI does it with a cookie that holds only the theme name.
+- The web UI says "Reading PromptBase" while a run is under way.
+
+### Changed
+
+- The web UI is laid out again. The fields every run needs come first; filters, output
+  options, and the comparison fold away and open by themselves when something in them is
+  set. On a wide window the results sit beside the form instead of pushing it off the page,
+  and a long preview scrolls inside its own table.
+- The HTML catalog keeps its search box in view, says how many prompts match next to it, and
+  opens and filters large catalogs faster. **An HTML catalog you keep under version control
+  changes once in full** on its next export; `--compare` and `--update-file` still read older
+  ones.
+- The `pb-history` HTML reports and the project site use the same colours and type, and a
+  report gives its snapshot times as `2026-12-31 12:00 UTC`.
+
 ## 0.15.3 - 2026-12-25
 
 ### Changed

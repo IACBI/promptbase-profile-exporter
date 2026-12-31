@@ -43,9 +43,34 @@ Files are written relative to the directory you start the server in; the
 "Output directory" field defaults to `exports`.
 
 The result page is the answer to the submitted form, with the form below it as you
-filled it in. That includes a run that failed: a mistyped price or date gives an error
+filled it in; on a wide window the two sit side by side. That includes a run that failed: a mistyped price or date gives an error
 naming the field, and nothing else has to be entered again. Loading `/export` directly,
 for example from a restored tab, takes you back to the empty form.
+
+The first row holds what every run needs. Filters, output options, and the comparison
+are folded below it, and a section with something set in it opens by itself and says how
+many fields are set.
+
+## Themes
+
+The menu at the top right changes the colours of the page at once:
+
+| Theme | Look |
+| --- | --- |
+| `system` | `daylight` or `midnight`, whichever your system asks for. The default. |
+| `daylight` | Light, navy on near-white |
+| `sage` | Light, soft green with less glare |
+| `midnight` | Dark, navy with a yellow accent |
+| `graphite` | Dark, neutral grey |
+| `lamplight` | Dark, warm, with little blue for the evening |
+
+Text, links, and field borders meet the WCAG AA contrast minimums in every theme. The
+choice travels with a preview or an export, and the server then remembers it in a cookie
+(`promptbase_exporter_theme`) that holds the theme name and nothing else. The
+[HTML catalog](cli.md#output-formats) offers the same themes.
+
+While a run is under way, the form says "Reading PromptBase". If your system asks for
+reduced motion, that message and everything else on the page stays still.
 
 ## Previewing before you export
 
@@ -109,8 +134,8 @@ using it:
   `Content-Security-Policy: sandbox`, so an HTML export can never run script
   on the UI's origin. The file is streamed to the browser in chunks rather than
   loaded into memory first.
-- **Hardened responses.** Pages are served with a strict Content Security
-  Policy, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and
+- **Hardened responses.** Pages contain no script and are served with a strict Content
+  Security Policy that allows none, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and
   `Referrer-Policy: same-origin`, error responses from the HTTP server itself
   (an unsupported method, a malformed request) included. That policy sends
   other sites no referrer; a stricter `no-referrer` would also make the browser

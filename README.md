@@ -107,7 +107,8 @@ exports/acb_image_prompts.txt
 Prefer a browser? `pb-web` starts a local UI at <http://127.0.0.1:8765/> with
 the export options as a form, a **Preview matches** button that lists what a
 run would select without writing anything, and a download link for each file;
-`pb-web --open` also opens the page in your browser.
+`pb-web --open` also opens the page in your browser. The page and the HTML
+catalog come in five colour themes, or follow your system's light or dark mode.
 
 To export on a schedule, use the GitHub Action:
 
@@ -268,7 +269,8 @@ Tarayıcıyı mı tercih edersiniz? `pb-web`, <http://127.0.0.1:8765/> adresinde
 dışa aktarım seçeneklerini bir form olarak, bir çalıştırmanın neleri seçeceğini
 hiçbir şey yazmadan listeleyen bir **Preview matches** düğmesini ve her dosya
 için indirme bağlantısını sunan yerel bir arayüz başlatır; `pb-web --open`
-sayfayı tarayıcınızda da açar.
+sayfayı tarayıcınızda da açar. Arayüzde ve HTML katalogda beş renk teması var;
+isterseniz sistemin açık ya da koyu modunu izlerler.
 
 Dışa aktarımı belirli aralıklarla çalıştırmak için GitHub Action'ı
 kullanabilirsiniz:
